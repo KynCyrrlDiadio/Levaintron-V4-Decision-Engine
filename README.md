@@ -58,6 +58,74 @@ product.
   resolves nowhere.
 - **Mock hub state** lives in its own database, `mock_hub_v1`.
 
+## Deploy on an always-on server
+
+Once the [Setup](#setup) below works by hand (virtualenv, demo database, mock
+hub), the same machine can run everything unattended under systemd.
+
+```bash
+# 1. Build the dashboard and install + start the dashboard and pipeline services
+bash deploy/deploy.sh
+
+# 2. Fill in the environment file the services read
+sudo nano /etc/levaintron/env
+
+# 3. Optional: remote access from your phone over Tailscale
+bash deploy/setup-tailscale.sh
+#    then open http://<tailscale-ip>:5000/control
+```
+
+```
+Phone (anywhere) → Tailscale VPN → Server:5000
+                                       │
+                  ┌────────────────────┤
+                  │                    │
+            Dashboard (Express)   Pipeline (Python)
+            React UI + API        MLP + Selenium
+                  │                    │
+                  └──── PostgreSQL ────┘
+```
+
+| Service | Runs | Installed by `deploy.sh` |
+|---|---|---|
+| `levaintron-dashboard` | Express server on port 5000 | yes |
+| `levaintron-pipeline` | MLP pipeline daemon, 03:00 and 11:00 daily (`PIPELINE_SCHEDULE`) | yes |
+| `levaintron-tray-balancer` | Tray balancer, Mon–Sat 10:00 and 11:45 | no — copy the unit yourself |
+| `levaintron-biweekly` | Biweekly runner, 02:00 | no — copy the unit yourself |
+| `levaintron-triweekly` | TriWeek manager, 01:30 | no — copy the unit yourself |
+
+```bash
+# the three optional daemons
+sudo cp deploy/levaintron-{tray-balancer,biweekly,triweekly}.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now levaintron-tray-balancer levaintron-biweekly levaintron-triweekly
+
+# status, restart, logs (same pattern for every service)
+sudo systemctl status levaintron-pipeline
+sudo systemctl restart levaintron-pipeline
+sudo journalctl -u levaintron-pipeline -f
+```
+
+Before you start the services:
+
+- **Paths and user.** The unit files assume user `demo`, the repo at
+  `/home/demo/Levaintron-V4-Decision-Engine` and the virtualenv in
+  `levaintron/` inside it. Edit `User=`, `WorkingDirectory=` and `ExecStart=`
+  if yours differ.
+- **Environment file.** `/etc/levaintron/env` is created from
+  `deploy/levaintron.env.example`. Set a real password and make the database
+  name `levaintron_demo` in `DEMO_DATABASE_URL`, add the same URL as
+  `DATABASE_URL` for the dashboard, and add
+  `HUB_BASE_URL=http://127.0.0.1:8099/index.html`.
+- **The daemons run in live mode.** They write to whatever `HUB_BASE_URL`
+  points at, so keep it on the mock hub, and keep the mock hub running
+  (`python demo/mock-ordering-hub/hubctl.py start`).
+- **Email reports** are optional: `bash deploy/set_smtp_creds.sh` adds the SMTP
+  settings to the environment file without echoing the password.
+- `deploy/levaintron-pipeline.timer` and the schedule described in
+  `deploy/README.md` are from an older layout; the pipeline service schedules
+  itself.
+
 ## Setup
 
 ```bash
@@ -147,7 +215,7 @@ Baseline_HubBot/                   grid snapshot / change-report bot
 dashboard/                         React + Express dashboard
 demo/mock-ordering-hub/            the mock hub (serve.py, app.js, data.js, hubctl.py)
 demo_data/                         demo database dump + setup, date shift and hub seed scripts
-deploy/                            systemd units and deploy helpers (reference only)
+deploy/                            systemd units and deploy helpers (see "Deploy on an always-on server")
 scripts/, tests/                   training scripts, simulators, runners, daemons, offline tests
 docs/                              architecture notes and narration drafts
 ```
