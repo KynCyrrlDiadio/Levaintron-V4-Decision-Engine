@@ -1,0 +1,22 @@
+[Unit]
+Description=Levaintron Dashboard - Bread MLP Ordering System Web UI
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=demo
+Group=demo
+WorkingDirectory=/home/demo/Levaintron-V4-Decision-Engine/dashboard
+Environment=NODE_ENV=production
+Environment=PORT=5000
+EnvironmentFile=/etc/levaintron/env
+ExecStart=/usr/bin/node dist/index.cjs
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=levaintron-dashboard
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+[Unit]
+Description=Levaintron MLP Pipeline Daemon - Autonomous Bread Ordering
+After=network.target postgresql.service levaintron-dashboard.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=demo
+Group=demo
+WorkingDirectory=/home/demo/Levaintron-V4-Decision-Engine
+EnvironmentFile=/etc/levaintron/env
+Environment=PYTHONUNBUFFERED=1
+Environment=PIPELINE_MODE=live
+Environment=PIPELINE_PRODUCTS=500101,500107,500102,500103,500104,500105,500116,500117,500106,500108,500109,500110,500111,500112,500113,500114,500115
+Environment=PIPELINE_SCHEDULE=3:00,11:00
+ExecStart=/bin/bash -c 'source /home/demo/Levaintron-V4-Decision-Engine/levaintron/bin/activate && python3 -m tests.pipeline_daemon'
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=levaintron-pipeline
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,284 @@
+--- a/beelink-baseline/Application_env/ai_orchestrator/mlp_inventory_bridge.py	2026-09-17 20:17:13.730441541 -0600
++++ Application_env/ai_orchestrator/mlp_inventory_bridge.py	2026-09-17 20:15:52.098323149 -0600
+@@ -996,13 +996,20 @@
+             # Need total_count (original batch size) to simulate depletion from day 1,
+             # and db_sold/db_expired to know how many the DB already accounted for.
+             # FIFO only estimates the ADDITIONAL sold beyond what DB has marked.
++            #
++            # 'cancelled' is a tombstone (delivery never landed — set by the dashboard
++            # Cancel Delivery panel), NOT a lifecycle state. It must never seed the FIFO
++            # simulation, otherwise a missed delivery shows up as phantom stock and the
++            # MLP under-orders exactly when the shelf is empty. Counted separately for
++            # the [FIFO RUNTIME] log only.
+             db.cursor.execute('''
+                 SELECT arrival_date,
+-                       COUNT(*) as total_count,
++                       COUNT(*) FILTER (WHERE status <> 'cancelled') as total_count,
+                        COUNT(*) FILTER (WHERE status = 'in_stock') as in_stock,
+                        COUNT(*) FILTER (WHERE status = 'sold') as sold,
+                        COUNT(*) FILTER (WHERE status = 'expired') as expired,
+-                       COUNT(*) FILTER (WHERE status = 'returned') as returned
++                       COUNT(*) FILTER (WHERE status = 'returned') as returned,
++                       COUNT(*) FILTER (WHERE status = 'cancelled') as cancelled
+                 FROM product_tokens
+                 WHERE product_id = %s AND store_id = %s
+                 GROUP BY arrival_date
+@@ -1010,6 +1017,8 @@
+             ''', (product_id, self.store_id))
+ 
+             batch_rows = db.cursor.fetchall()
++            cancelled_tokens = sum(r['cancelled'] for r in batch_rows)
++            # Drop batches that were fully cancelled — they never existed on the shelf
+             batches = [{
+                 'arrival_date': r['arrival_date'],
+                 'total_count': r['total_count'],
+@@ -1017,7 +1026,10 @@
+                 'db_sold': r['sold'],
+                 'db_expired': r['expired'],
+                 'db_returned': r['returned']
+-            } for r in batch_rows]
++            } for r in batch_rows if r['total_count'] > 0]
++            if cancelled_tokens > 0:
++                print(f"  [FIFO RUNTIME] {product_id}: {cancelled_tokens} cancelled tokens "
++                      f"excluded from batch seed ({len(batch_rows) - len(batches)} fully-cancelled batches dropped)")
+ 
+             db.cursor.execute('''
+                 SELECT COUNT(*) as expiring_soon
+@@ -1089,11 +1101,14 @@
+             ''', (product_id, self.store_id, start_date, end_date))
+             returned = db.cursor.fetchone()['returned_count'] or 0
+ 
++            # Exclude cancelled tombstones — a cancelled delivery never landed, so it
++            # must not inflate the return-rate denominator (would mask high returns).
+             db.cursor.execute('''
+                 SELECT COUNT(*) as delivered_count
+                 FROM product_tokens
+                 WHERE product_id = %s AND store_id = %s
+                   AND arrival_date BETWEEN %s AND %s
++                  AND status <> 'cancelled'
+             ''', (product_id, self.store_id, start_date, end_date))
+             delivered = db.cursor.fetchone()['delivered_count'] or 0
+ 
+--- a/beelink-baseline/Application_env/ai_orchestrator/returns_invoice_parser.py	2026-09-17 20:17:13.971441565 -0600
++++ Application_env/ai_orchestrator/returns_invoice_parser.py	2026-09-17 20:16:21.624974192 -0600
+@@ -29,12 +29,23 @@
+ 
+ VALID_RETURN_DAYS = [1, 4]  # Tuesday=1, Friday=4
+ 
++# product_tokens.status vocabulary — single source of truth for the Python side.
++# Lifecycle: in_stock -> sold | returned | expired   (one-way, set by FIFO/returns/expiry)
++# Tombstone: cancelled  (delivery never landed; set only by the dashboard Cancel
++#            Delivery panel). It is NOT a lifecycle state: every reader that
++#            counts "delivered" units must exclude it, while dedup guards
++#            (get_tokens_by_batch / get_tokens_by_arrival_date) must still see it
++#            so a pipeline resync cannot resurrect a cancelled batch.
++TOKEN_STATUSES = ('in_stock', 'sold', 'expired', 'returned', 'cancelled')
++TOKEN_STATUS_SQL = ", ".join(f"'{s}'" for s in TOKEN_STATUSES)
++
+ 
+ class ReturnsInvoiceParser:
+ 
+     def __init__(self, store_id: str = '70012004', enforce_return_days: bool = True):
+         self.store_id = store_id
+         self.enforce_return_days = enforce_return_days
++        self._status_constraint_verified = False
+ 
+     def _is_valid_return_day(self) -> bool:
+         return datetime.now().weekday() in VALID_RETURN_DAYS
+@@ -55,9 +66,30 @@
+                 notes TEXT,
+                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+-                CONSTRAINT check_status CHECK (status IN ('in_stock', 'sold', 'expired', 'returned'))
++                CONSTRAINT check_status CHECK (status IN (''' + TOKEN_STATUS_SQL + '''))
+             )
+         ''')
++        # Self-heal an older DB whose CHECK predates 'cancelled' (CREATE TABLE IF NOT
++        # EXISTS never touches an existing table). Read-only unless the constraint is
++        # stale; runs once per parser instance.
++        if not self._status_constraint_verified:
++            db.cursor.execute('''
++                DO $$
++                BEGIN
++                    IF EXISTS (
++                        SELECT 1 FROM pg_constraint
++                        WHERE conname = 'check_status'
++                          AND conrelid = 'product_tokens'::regclass
++                          AND pg_get_constraintdef(oid) NOT LIKE '%cancelled%'
++                    ) THEN
++                        ALTER TABLE product_tokens DROP CONSTRAINT check_status;
++                        ALTER TABLE product_tokens ADD CONSTRAINT check_status
++                            CHECK (status IN (''' + TOKEN_STATUS_SQL + '''));
++                        RAISE NOTICE 'product_tokens.check_status upgraded to include cancelled';
++                    END IF;
++                END $$;
++            ''')
++            self._status_constraint_verified = True
+         db.cursor.execute('''
+             CREATE TABLE IF NOT EXISTS returns_invoices (
+                 id SERIAL PRIMARY KEY,
+@@ -244,6 +276,7 @@
+             SELECT COUNT(*) as total_delivered
+             FROM product_tokens
+             WHERE product_id = %s AND store_id = %s AND arrival_date >= %s
++              AND status <> 'cancelled'
+         ''', (product_id, self.store_id, fourteen_days_ago))
+         result = db.cursor.fetchone()
+         total_delivered = result['total_delivered'] if result else 0
+@@ -590,6 +623,7 @@
+                 'sold': summary.get('sold', 0),
+                 'returned': summary.get('returned', 0),
+                 'expired': summary.get('expired', 0),
++                'cancelled': summary.get('cancelled', 0),
+                 'return_rate_14d': round(return_rate, 2),
+                 'oldest_stock_date': str(dates['oldest']) if dates and dates['oldest'] else None,
+                 'newest_stock_date': str(dates['newest']) if dates and dates['newest'] else None,
+--- a/beelink-baseline/Application_env/ai_orchestrator/database_crumbs/Autonomous_Inventory/inventory_database_pg.py	2026-09-17 20:17:14.214441589 -0600
++++ Application_env/ai_orchestrator/database_crumbs/Autonomous_Inventory/inventory_database_pg.py	2026-09-17 20:16:04.041745793 -0600
+@@ -58,7 +58,7 @@
+                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                 
+-                CONSTRAINT check_status CHECK (status IN ('in_stock', 'sold', 'expired', 'returned'))
++                CONSTRAINT check_status CHECK (status IN ('in_stock', 'sold', 'expired', 'returned', 'cancelled'))
+             )
+         ''')
+         
+--- a/beelink-baseline/tests/run_pipeline_autonomous.py	2026-09-17 20:17:14.418441610 -0600
++++ tests/run_pipeline_autonomous.py	2026-09-17 20:16:04.042079038 -0600
+@@ -146,10 +146,23 @@
+ 
+         batch_id = f"HUB-DELIVERED-{date_str}-{product_id}"
+ 
+-        existing = token_parser.get_tokens_by_batch(product_id, batch_id)
++        # Dedup on arrival DATE, not just batch_id: a delivery can already be in the DB
++        # under another prefix (MANUAL-ADD-* from the dashboard, HUB-BIWEEKLY-*, a
++        # legacy id). Cancelled rows count as "exists" on purpose — resync must never
++        # resurrect a delivery the operator cancelled.
++        existing = token_parser.get_tokens_by_arrival_date(product_id, date_str)
+         if existing and len(existing) > 0:
+             skipped += 1
+-            logger.info(f"  Batch {batch_id} already exists ({len(existing)} tokens) — skipping")
++            by_batch = {}
++            for t in existing:
++                by_batch.setdefault(t.get('batch_id') or '<null>', []).append(t.get('status'))
++            desc = ', '.join(f"{b}: {len(s)} ({', '.join(sorted(set(s)))})" for b, s in by_batch.items())
++            live = sum(1 for t in existing if t.get('status') != 'cancelled')
++            if live != total:
++                logger.warning(f"  {date_str} already has {live} live tokens but HUB reports "
++                               f"{total} delivered — NOT syncing (manual review): {desc}")
++            else:
++                logger.info(f"  {date_str} already has {len(existing)} tokens — skipping ({desc})")
+             continue
+ 
+         result = token_parser.add_delivery_tokens(
+@@ -189,9 +202,17 @@
+                          f"(qty={qty}) — will sync when delivered")
+             continue
+ 
+-        batch_id = f"HUB-{delivery_date}-{d.get('product_id', '500101')}"
++        pid = d.get('product_id', '500101')
++        # Same convention as sync_delivery_tokens_from_hub so the two paths dedup
++        # against each other (previously 'HUB-{date}-{sku}' — a third prefix that
++        # the sync could not see, so a same-day delivery was created twice).
++        batch_id = f"HUB-DELIVERED-{delivery_date}-{pid}"
++        existing = token_parser.get_tokens_by_arrival_date(pid, delivery_date)
++        if existing and len(existing) > 0:
++            logger.info(f"  {delivery_date} already has {len(existing)} tokens for {pid} — skipping")
++            continue
+         result = token_parser.add_delivery_tokens(
+-            product_id=d.get('product_id', '500101'),
++            product_id=pid,
+             quantity=qty,
+             arrival_date=delivery_date,
+             batch_id=batch_id,
+--- a/beelink-baseline/dashboard/server/routes.ts	2026-09-17 20:17:14.954441663 -0600
++++ dashboard/server/routes.ts	2026-09-17 20:16:04.042793307 -0600
+@@ -798,10 +798,12 @@
+          WHERE product_id = $1 AND store_id = $2 AND invoice_date >= $3`,
+         [productId, storeId, thirtyDaysAgo]
+       );
++      // cancelled = delivery never landed; must not inflate the denominator
+       const deliveredResult = await pool.query(
+         `SELECT COUNT(*) as total_delivered
+          FROM product_tokens
+-         WHERE product_id = $1 AND store_id = $2 AND arrival_date >= $3`,
++         WHERE product_id = $1 AND store_id = $2 AND arrival_date >= $3
++           AND status <> 'cancelled'`,
+         [productId, storeId, thirtyDaysAgo]
+       );
+       const totalReturned = parseInt(returnedResult.rows[0]?.total_returned) || 0;
+@@ -866,10 +868,12 @@
+          WHERE product_id = $1 AND store_id = $2 AND invoice_date >= $3`,
+         [productId, storeId, thirtyDaysAgo]
+       );
++      // cancelled = delivery never landed; must not inflate the denominator
+       const deliveredResult = await pool.query(
+         `SELECT COUNT(*) as total_delivered
+          FROM product_tokens
+-         WHERE product_id = $1 AND store_id = $2 AND arrival_date >= $3`,
++         WHERE product_id = $1 AND store_id = $2 AND arrival_date >= $3
++           AND status <> 'cancelled'`,
+         [productId, storeId, thirtyDaysAgo]
+       );
+       const totalReturned = parseInt(returnedResult.rows[0]?.total_returned) || 0;
+@@ -1163,6 +1167,7 @@
+         sold: statusCounts['sold'] || 0,
+         returned: statusCounts['returned'] || 0,
+         expired: statusCounts['expired'] || 0,
++        cancelled: statusCounts['cancelled'] || 0,
+         expiring_soon: parseInt(age.expiring_soon) || 0,
+         oldest_arrival: age.oldest_arrival,
+         newest_arrival: age.newest_arrival,
+@@ -1261,16 +1266,29 @@
+       });
+       const { productId, batchId, arrivalDate, storeId } = schema.parse(req.body);
+ 
+-      // Mark as cancelled instead of deleting — prevents pipeline resync from recreating tokens
++      // The batches list serialises DATE columns as ISO timestamps
++      // ("2026-09-15T06:00:00.000Z" — midnight Edmonton). Take the calendar day only so
++      // the comparison below is an exact DATE match regardless of wire format.
++      const arrivalDay = arrivalDate.slice(0, 10);
++      if (!/^\d{4}-\d{2}-\d{2}$/.test(arrivalDay)) {
++        return res.status(400).json({ error: "arrivalDate must start with YYYY-MM-DD" });
++      }
++
++      // Mark as cancelled instead of deleting — prevents pipeline resync from recreating tokens.
++      // 'cancelled' is a tombstone: readers that count delivered units exclude it,
++      // dedup guards (batch / arrival-date lookups) still see it.
+       const result = await pool.query(`
+         UPDATE product_tokens
+-        SET status = 'cancelled', status_date = NOW()
++        SET status = 'cancelled',
++            status_date = CURRENT_DATE,
++            updated_at = NOW(),
++            notes = COALESCE(notes || ' | ', '') || 'Cancelled via dashboard ' || CURRENT_DATE::text
+         WHERE product_id = $1
+           AND store_id = $2
+           AND batch_id = $3
+-          AND arrival_date = $4
++          AND arrival_date = $4::date
+           AND status = 'in_stock'
+-      `, [productId, storeId, batchId, arrivalDate]);
++      `, [productId, storeId, batchId, arrivalDay]);
+ 
+       const cancelled = result.rowCount || 0;
+ 
+@@ -1493,7 +1511,8 @@
+             COUNT(*) FILTER (WHERE status = 'in_stock') as in_stock,
+             COUNT(*) FILTER (WHERE status = 'sold') as sold_tokens,
+             COUNT(*) FILTER (WHERE status = 'returned') as returned_tokens,
+-            COUNT(*) as total_tokens
++            COUNT(*) FILTER (WHERE status = 'cancelled') as cancelled_tokens,
++            COUNT(*) FILTER (WHERE status <> 'cancelled') as total_tokens
+           FROM product_tokens
+           GROUP BY product_id
+         ),
+@@ -1514,6 +1533,7 @@
+           COALESCE(t.in_stock, 0) as in_stock,
+           COALESCE(t.sold_tokens, 0) as sold_tokens,
+           COALESCE(t.returned_tokens, 0) as returned_tokens,
++          COALESCE(t.cancelled_tokens, 0) as cancelled_tokens,
+           COALESCE(t.total_tokens, 0) as total_tokens,
+           CASE WHEN COALESCE(s.total_sold, 0) + COALESCE(r.total_returned, 0) > 0
+             THEN ROUND(COALESCE(r.total_returned, 0)::numeric /

@@ -1,0 +1,10 @@
+[Unit]
+Description=Levaintron Daily Pipeline Timer - Runs MLP ordering at scheduled time
+
+[Timer]
+OnCalendar=Mon..Fri 06:00:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

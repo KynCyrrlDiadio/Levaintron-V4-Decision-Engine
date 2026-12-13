@@ -1,0 +1,80 @@
+(crumb) demo@dev-box:~/Levaintron-V4-Decision-Engine/scripts$ python interpolate_ww_forecast.py --write
+============================================================
+  MOCK UP 100% WW SEASONAL FORECAST INTERPOLATION
+  SKU: 500103 — MOCK UP BREAD 100 PCT WW 675G
+============================================================
+  Loaded 189 daily records, overall avg: 5.16/day
+
+  Raw monthly averages:
+    Jan:   4.9/day (9 days)
+    Feb:   4.6/day (21 days)
+    Mar:   4.2/day (18 days)
+    Apr: NO DATA
+    May:   5.9/day (7 days)
+    Jun:   7.3/day (24 days)
+    Jul:   6.2/day (28 days)
+    Aug:   4.2/day (24 days)
+    Sep:   3.7/day (21 days)
+    Oct:   6.6/day (16 days)
+    Nov:   4.5/day (14 days)
+    Dec:   3.4/day (7 days)
+
+  Day-of-week averages:
+    Mon:   5.3/day (23 days)
+    Tue:   5.7/day (27 days)
+    Wed:   4.4/day (27 days)
+    Thu:   5.0/day (28 days)
+    Fri:   5.5/day (28 days)
+    Sat:   4.8/day (28 days)
+    Sun:   5.5/day (28 days)
+
+  Interpolated monthly averages:
+    Jan:   4.9/day | mult=0.947 | DATA
+    Feb:   4.6/day | mult=0.895 | DATA
+    Mar:   4.2/day | mult=0.807 | DATA
+    Apr:   4.6/day | mult=0.882 | INTERPOLATED
+    May:   5.9/day | mult=1.135 | DATA
+    Jun:   7.3/day | mult=1.413 | DATA
+    Jul:   6.2/day | mult=1.204 | DATA
+    Aug:   4.2/day | mult=0.807 | DATA
+    Sep:   3.7/day | mult=0.711 | DATA
+    Oct:   6.6/day | mult=1.284 | DATA
+    Nov:   4.5/day | mult=0.872 | DATA
+    Dec:   3.4/day | mult=0.664 | DATA
+
+  Generated 1095 daily forecast entries (2025-01-01 to 2027-12-31)
+
+  Cleared 0 existing forecast rows for SKU 500103
+  Wrote 1095 forecast entries to daily_forecast table
+
+  Chart saved to: charts/500103_interpolated_forecast.png
+
+  FINAL MULTIPLIERS FOR data_generator_ww.py:
+  MONTHLY_MULTIPLIERS = {
+      1: 0.95,  # Jan (data)
+      2: 0.90,  # Feb (data)
+      3: 0.81,  # Mar (data)
+      4: 0.88,  # Apr (interpolated)
+      5: 1.14,  # May (data)
+      6: 1.41,  # Jun (data)
+      7: 1.20,  # Jul (data)
+      8: 0.81,  # Aug (data)
+      9: 0.71,  # Sep (data)
+      10: 1.28,  # Oct (data)
+      11: 0.87,  # Nov (data)
+      12: 0.66  # Dec (data)
+  }
+
+  DOW_MULTIPLIERS = {
+      0: 1.02,  # Mon
+      1: 1.11,  # Tue
+      2: 0.85,  # Wed
+      3: 0.96,  # Thu
+      4: 1.06,  # Fri
+      5: 0.93,  # Sat
+      6: 1.07  # Sun
+  }
+
+  Done.
+(crumb) demo@dev-box:~/Levaintron-V4-Decision-Engine/scripts$ 
+

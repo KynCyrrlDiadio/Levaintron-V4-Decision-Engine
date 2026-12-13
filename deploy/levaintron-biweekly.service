@@ -1,0 +1,25 @@
+[Unit]
+Description=Levaintron Biweekly Daemon - slow-mover ordering (v2 Customers grid)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=demo
+Group=demo
+WorkingDirectory=/home/demo/Levaintron-V4-Decision-Engine
+EnvironmentFile=/etc/levaintron/env
+Environment=PYTHONUNBUFFERED=1
+Environment=BIWEEKLY_MODE=live
+Environment=BIWEEKLY_NAV=customers
+Environment=BIWEEKLY_RUN_HOUR=2
+Environment=BIWEEKLY_RUN_MINUTE=0
+ExecStart=/bin/bash -c 'source /home/demo/Levaintron-V4-Decision-Engine/levaintron/bin/activate && python3 -m tests.biweekly_daemon'
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=levaintron-biweekly
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+```lisp
+   LOAD DATABASE
+       FROM sqlite://tray_factors.db
+       INTO postgresql://postgres:CHANGE_ME@localhost/tray_factors1_db
+
+   WITH include no drop, create tables, reset sequences, foreign keys, create indexes
+
+   SET work_mem to '16MB', maintenance_work_mem to '512 MB'
+
+   BEFORE LOAD DO
+   $$ CREATE SCHEMA IF NOT EXISTS public; $$
+   ```

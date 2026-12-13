@@ -1,0 +1,29 @@
+[Unit]
+Description=Levaintron Tray Balancer - route 7001 tray-factor balancing (500201, 500202, 500203)
+After=network.target
+# Shares the Chrome profile with levaintron-pipeline; the daemon waits on the profile lock.
+
+[Service]
+Type=simple
+User=demo
+Group=demo
+WorkingDirectory=/home/demo/Levaintron-V4-Decision-Engine
+EnvironmentFile=/etc/levaintron/env
+Environment=PYTHONUNBUFFERED=1
+Environment=TRAY_BALANCER_MODE=live
+# Two slots a day: 10:00 (first pass) and 11:45 (catches late Burger Joint edits before the noon lock).
+Environment=TRAY_BALANCER_SCHEDULE=10:00,11:45
+# Run days: Mon-Sat. No Sunday run (Sun targets Thu, which Monday re-balances) — decided 2026-11-08.
+Environment=TRAY_BALANCER_DAYS=mon,tue,wed,thu,fri,sat
+Environment=TRAY_BALANCER_PRODUCTS=500201,500202,500203,500109,500110
+Environment=TRAY_BALANCER_LEAD_DAYS=3
+Environment=TRAY_BALANCER_DEADLINE=11:58
+ExecStart=/bin/bash -c 'source /home/demo/Levaintron-V4-Decision-Engine/levaintron/bin/activate && python3 -m tests.tray_balancer_daemon'
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=levaintron-tray-balancer
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+systemctl status postgresql
+  847  pg_isready
+  848  psql -U postgres -d levaintron_demo -c "SELECT 1;"
+  849  sudo systemctl start postgresql
+  850  systemctl status postgresql
+  851  pg_isready
+psql -U postgres -d levaintron_demo
+
+pgsql query commands for products
+
+SELECT count_id, product_id, quantity_counted, count_date, baseline_id, created_at FROM physical_counts WHERE product_id = '510024';
+SELECT * FROM physical_counts WHERE product_id = '510024';

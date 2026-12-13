@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+"""
+Bread Delivery Simulation Game v4
+- 1-Year Simulation (365 days)
+- Hidden sales trend with fluctuating patterns
+- Qwen 7B AI operator for intelligent decision-making
+- Improved AI logic: targets 5-10% returns, bulk adjustments, trend detection
+"""
+
+import math
+import random
+import json
+from datetime import datetime, timedelta
+from collections import defaultdict
+from typing import Dict, List, Optional, Tuple
+import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
+
+ollama = None
+QWEN_AVAILABLE = False
+try:
+    import ollama as _ollama
+    ollama = _ollama
+    QWEN_AVAILABLE = True
+except ImportError:
+    print("Warning: ollama not available, using rule-based AI fallback")
+
+
+class QwenBreadOperator:
+    """Qwen 7B AI operator for bread ordering decisions"""
+    
+    def __init__(self, model='qwen2.5:7b-instruct'):
+        self.model = model
+        self.available = QWEN_AVAILABLE
+        self.decision_history = []
+        self.modified_dates = set()  # Track dates that have been modified (cooldown)
+        self.weekly_patterns = {}  # Store detected weekly patterns after day 30
+        
+    def _build_prompt(self, observable_data: Dict) -> str:
+        """Build prompt for Qwen with observable data"""
+        biweekly_rate = observable_data.get('biweekly_return_rate', observable_data['avg_return_rate'])
+        return f"""You are an AI bread inventory manager. Your goal is to maintain 5-10% return rate (optimal balance between availability and waste).
+
+CURRENT SITUATION:
+- Current Stock: {observable_data['current_stock']} loaves
+- 2-Week Return Rate (14-day avg): {biweekly_rate:.1f}%  <-- USE THIS for decisions!
+- All-Time Return Rate: {observable_data['avg_return_rate']:.1f}%
+- Return Trend: {observable_data['trend_direction']}
+- Days Since Last Return: {observable_data['days_since_return']}
+
+IMPORTANT: Base your decisions on the 2-WEEK return rate (14-day rolling average), NOT individual daily returns.
+This prevents over-correction - the 12-day shelf life means you need 2 weeks of data to see the full picture.
+
+EDITABLE DELIVERIES (4th onwards):
+{json.dumps(observable_data['editable_dates'][:7], indent=2)}
+
+RULES:
+- Target return rate: 6-10% (NOT 0%!)
+- If 2-WEEK returns < 6%: INCREASE orders (shelves may be empty)
+- If 2-WEEK returns 6-10%: OPTIMAL - maintain current
+- If 2-WEEK returns > 12%: DECREASE orders moderately (NOT aggressively!)
+- Consider trend: rising returns = more aggressive cuts
+- IMPORTANT: Maximum 10 loaves per delivery (guardrail)!
+- Valid quantities: 0, 5, or 10 only (increments of 5)
+
+INCREASE GUARDRAIL (low returns/stock):
+- Spread increases across multiple deliveries (max 10 each)
+- Example: Need +20 -> Delivery1: +5, Delivery2: +5, Delivery3: +5, Delivery4: +5
+
+DECREASE GUARDRAIL (high returns/stock):
+- ONLY cancel the NEAREST editable delivery (set to 0)
+- Then reduce SUBSEQUENT deliveries by 5 increments
+- Example: Today=Monday, stock too high
+  * Friday (nearest editable): CANCEL (0)
+  * Monday next week: Reduce by 5 (10→5)
+  * Tuesday next week: Reduce by 5 (10→5)
+
+COOLDOWN RULE: Once a delivery date is modified, it cannot be changed again.
+
+SEASONAL AWARENESS (after day 30):
+- Watch for weekly patterns in returns
+- Winter months (Dec-Feb) = higher demand
+- Summer months (Jun-Aug) = lower demand
+
+RESPOND WITH JSON ONLY:
+{{"decisions": [{{"date": "YYYY-MM-DD", "new_qty": N}}, ...], "reasoning": "brief explanation"}}
+(where N must be 0, 5, or 10 - spread large increases across multiple dates)
+
+If no changes needed, respond: {{"decisions": [], "reasoning": "maintaining current schedule"}}"""
+
+    def get_decisions(self, observable_data: Dict) -> Tuple[List[Dict], str]:
+        """Get AI decisions using Qwen 7B"""
+        if not self.available:
+            return self._fallback_decisions(observable_data)
+        
+        try:
+            prompt = self._build_prompt(observable_data)
+            
+            response = ollama.chat(
+                model=self.model,
+                messages=[{'role': 'user', 'content': prompt}],
+                options={'temperature': 0.2}
+            )
+            
+            response_text = response['message']['content']
+            
+            json_start = response_text.find('{')
+            json_end = response_text.rfind('}') + 1
+            if json_start != -1 and json_end > json_start:
+                result = json.loads(response_text[json_start:json_end])
+                decisions = result.get('decisions', [])
+                reasoning = result.get('reasoning', 'No reasoning provided')
+                return decisions, reasoning
+            
+            return [], "Could not parse Qwen response"
+            
+        except Exception as e:
+            print(f"Qwen error: {e}, using fallback")
+            return self._fallback_decisions(observable_data)
+    
+    def _snap_to_increment(self, qty: int) -> int:
+        """Snap quantity to nearest 5-unit increment (0, 5, 10) with max 10 guardrail"""
+        valid_quantities = [0, 5, 10]  # Max 10 loaves per delivery
+        return min(valid_quantities, key=lambda x: abs(x - qty))
+    
+    def _calculate_weighted_return_rate(self, return_observations: List) -> float:
+        """
+        Calculate weighted return rate - recent returns weighted more heavily.
+        Weights: Most recent = 3x, previous = 2x, older = 1x
+        """
+        if not return_observations:
+            return 0.0
+        
+        total_weighted_returns = 0
+        total_weighted_delivered = 0
+        
+        for i, obs in enumerate(return_observations):
+            recency = len(return_observations) - i
+            if recency <= 2:
+                weight = 3.0  # Most recent 2 observations
+            elif recency <= 5:
+                weight = 2.0  # Next 3 observations
+            else:
+                weight = 1.0  # Older observations
+            
+            total_weighted_returns += obs.get('returned', 0) * weight
+            total_weighted_delivered += obs.get('delivered', 10) * weight
+        
+        if total_weighted_delivered == 0:
+            return 0.0
+        
+        return (total_weighted_returns / total_weighted_delivered) * 100
+    
+    def _detect_weekly_pattern(self, observable_data: Dict) -> Dict:
+        """
+        After 30+ days, detect weekly patterns from return data.
+        Returns dict with day_of_week -> avg_return_rate
+        """
+        return_observations = observable_data.get('return_observations', [])
+        
+        if len(return_observations) < 20:  # Need enough data
+            return {}
+        
+        weekday_returns = defaultdict(list)
+        
+        for obs in return_observations:
+            if 'date' in obs and 'returned' in obs and 'delivered' in obs:
+                try:
+                    date = datetime.strptime(obs['date'], '%Y-%m-%d') if isinstance(obs['date'], str) else obs['date']
+                    weekday = date.weekday()
+                    if obs['delivered'] > 0:
+                        rate = (obs['returned'] / obs['delivered']) * 100
+                        weekday_returns[weekday].append(rate)
+                except:
+                    pass
+        
+        patterns = {}
+        for weekday, rates in weekday_returns.items():
+            if len(rates) >= 3:
+                patterns[weekday] = sum(rates) / len(rates)
+        
+        return patterns
+    
+    def _filter_cooldown_dates(self, editable: List) -> List:
+        """Filter out dates that have already been modified (cooldown)"""
+        return [(date, qty) for date, qty in editable 
+                if date.strftime('%Y-%m-%d') not in self.modified_dates]
+    
+    def _mark_date_modified(self, date_str: str):
+        """Mark a date as modified (cannot be changed again)"""
+        self.modified_dates.add(date_str)
+    
+    def _spread_increase_across_deliveries(self, editable: List, needed_increase: int) -> Tuple[List[Dict], str]:
+        """
+        Spread a large increase across multiple delivery days.
+        Max 10 loaves per delivery, increments of 5.
+        
+        Example: Need 20 more loaves
+        - Delivery 1: Current 5 -> 10 (+5)
+        - Delivery 2: Current 5 -> 10 (+5)
+        - Delivery 3: Current 5 -> 10 (+5)
+        - Delivery 4: Current 5 -> 10 (+5)
+        Total: +20 spread across 4 deliveries
+        """
+        decisions = []
+        remaining_to_add = needed_increase
+        deliveries_modified = 0
+        
+        for date, current_qty in editable:
+            if remaining_to_add <= 0:
+                break
+            
+            # How much room do we have to add? (max 10 per delivery)
+            room_to_add = 10 - current_qty
+            
+            if room_to_add > 0:
+                # Add in increments of 5, up to what's needed
+                add_amount = min(room_to_add, remaining_to_add)
+                add_amount = self._snap_to_increment(add_amount)
+                
+                if add_amount > 0:
+                    new_qty = self._snap_to_increment(current_qty + add_amount)
+                    if new_qty > current_qty:
+                        decisions.append({'date': date, 'new_qty': new_qty})
+                        remaining_to_add -= (new_qty - current_qty)
+                        deliveries_modified += 1
+        
+        if decisions:
+            total_added = sum(d['new_qty'] for d in decisions) - sum(
+                qty for _, qty in editable[:len(decisions)]
+            )
+            reason = f"spreading +{needed_increase} across {deliveries_modified} deliveries (max 10 each)"
+        else:
+            reason = "all deliveries already at max 10"
+        
+        return decisions, reason
+    
+    def _spread_decrease_with_cancel(self, editable: List, severity: str) -> Tuple[List[Dict], str]:
+        """
+        When returns are too high: Reduce deliveries (NO cancellations).
+        
+        Severity levels (v10 - conservative, no cancels):
+        - 'moderate': do not cancel, reduce next 1-2 by 5
+        - 'high': do not cancel, reduce next 1-2-3 by 5
+        
+        Note: 'critical' removed - over-correction was causing summer stockouts!
+        """
+        decisions = []
+        
+        if not editable:
+            return decisions, "no editable deliveries"
+        
+        # No cancellations - just reduce deliveries
+        reduce_count = {'moderate': 2, 'high': 3}.get(severity, 2)
+        
+        for date, current_qty in editable[:reduce_count]:
+            if current_qty > 0:
+                new_qty = self._snap_to_increment(max(0, current_qty - 5))
+                if new_qty < current_qty:
+                    decisions.append({'date': date, 'new_qty': new_qty})
+        
+        if decisions:
+            reason = f"reduced {len(decisions)} deliveries by 5 (no cancellation)"
+        else:
+            reason = "all deliveries already at 0"
+        
+        return decisions, reason
+    
+    def _fallback_decisions(self, observable_data: Dict) -> Tuple[List[Dict], str]:
+        """Improved rule-based fallback logic with WEEKLY aggregated returns and cooldown"""
+        decisions = []
+        current_stock = observable_data['current_stock']
+        trend = observable_data['trend_direction']
+        editable = observable_data['editable_dates']
+        num_observations = observable_data['num_observations']
+        current_day = observable_data.get('current_day', 0)
+        
+        # PRIMARY: Use 14-day (2-week) rolling average (prevents over-correction!)
+        avg_return = observable_data.get('biweekly_return_rate', 0)
+        
+        # Fallback to all-time average if weekly rate not available
+        if avg_return == 0 and observable_data['avg_return_rate'] > 0:
+            avg_return = observable_data['avg_return_rate']
+        
+        # Apply cooldown - filter out already-modified dates
+        editable = self._filter_cooldown_dates(editable)
+        
+        if not editable or num_observations < 3:
+            return [], "Not enough data yet"
+        
+        # Detect weekly patterns after 30 days
+        if current_day >= 30:
+            self.weekly_patterns = self._detect_weekly_pattern(observable_data)
+        
+        if avg_return > 12:  # High returns - reduce but NO cancellation
+            spread_decisions, spread_reason = self._spread_decrease_with_cancel(editable, 'high')
+            decisions.extend(spread_decisions)
+            reason = f"High weekly returns ({avg_return:.1f}%) - {spread_reason}"
+        
+        elif avg_return > 10:
+            if trend == 'rising':
+                spread_decisions, spread_reason = self._spread_decrease_with_cancel(editable, 'moderate')
+                decisions.extend(spread_decisions)
+                reason = f"Elevated returns ({avg_return:.1f}%) with rising trend - {spread_reason}"
+            else:
+                reason = f"Returns slightly high ({avg_return:.1f}%) but stable - monitoring"
+        
+        elif avg_return < 4:  # Changed from 3% to 4%
+            needed_increase = 20  # Need significant increase for very low returns
+            spread_decisions, spread_reason = self._spread_increase_across_deliveries(
+                editable, needed_increase
+            )
+            decisions.extend(spread_decisions)
+            reason = f"Very low returns ({avg_return:.1f}%) - {spread_reason}"
+        
+        elif avg_return < 6:  # Changed from 5% to 6% - less aggressive increases
+            needed_increase = 10  # Need moderate increase for low returns
+            spread_decisions, spread_reason = self._spread_increase_across_deliveries(
+                editable, needed_increase
+            )
+            decisions.extend(spread_decisions)
+            reason = f"Low returns ({avg_return:.1f}%) - {spread_reason}"
+        
+        elif current_stock > 60:
+            spread_decisions, spread_reason = self._spread_decrease_with_cancel(editable, 'moderate')
+            decisions.extend(spread_decisions)
+            reason = f"High stock ({current_stock}) - {spread_reason}"
+        
+        else:
+            reason = f"Returns optimal ({avg_return:.1f}%) - maintaining schedule"
+        
+        # Mark all modified dates for cooldown (don't adjust same delivery twice)
+        for decision in decisions:
+            date_str = decision['date'] if isinstance(decision['date'], str) else decision['date'].strftime('%Y-%m-%d')
+            self._mark_date_modified(date_str)
+        
+        return decisions, reason
+
+
+class BreadSimulatorV4:
+    """Enhanced bread simulation with 1-year duration and Qwen AI"""
+    
+    def __init__(self, total_days=365, use_qwen=True):
+        self.total_days = total_days
+        self.inventory = []
+        self.scheduled_deliveries = {}
+        self.current_date = datetime(2026, 1, 26)
+        self.start_date = self.current_date
+        self.day = 0
+        self.initial_learning_days = 14  # First 2 weeks = cautious ordering
+        self.initial_quantity = 5  # Start with 5 loaves (slower initial learning)
+        self.default_quantity = 10  # Full quantity after learning period
+        self.shelf_life = 12
+        
+        self.total_delivered = 0
+        self.total_sold = 0
+        self.total_returned = 0
+        
+        self.hidden_sales_trend = self._generate_sales_trend()
+        
+        self.observed_returns = []
+        
+        self.daily_stock = []
+        self.daily_sales = []
+        self.daily_delivered = []
+        self.daily_returns = []
+        self.daily_return_rates = []
+        self.dates = []
+        self.zero_stock_days = []  # Track days with zero stock (empty shelves)
+        
+        self._schedule_initial_deliveries(weeks=60)
+        
+        self.use_qwen = use_qwen
+        self.ai_operator = QwenBreadOperator() if use_qwen else None
+        self.ai_decisions = []
+    
+    def _generate_sales_trend(self):
+        """
+        Generate 1-year hidden sales pattern with multiple cycles:
+        - 4-week primary cycle (2 weeks up, 2 weeks down)
+        - Seasonal variation (higher in winter, lower in summer)
+        - Random noise for realism
+        """
+        sales = []
+        
+        for day in range(self.total_days + 30):
+            cycle_day = day % 28
+            
+            if cycle_day < 14:
+                short_trend = cycle_day / 14.0
+            else:
+                short_trend = 1.0 - ((cycle_day - 14) / 14.0)
+            
+            seasonal = 0.8 + 0.4 * math.sin(2 * math.pi * day / 365 - math.pi/2)
+            
+            base_sales = 2
+            amplitude = 6
+            daily_sales = base_sales + amplitude * short_trend * seasonal
+            
+            noise = random.uniform(-2, 2)
+            daily_sales = max(0, int(daily_sales + noise))
+            
+            if random.random() < 0.03:
+                daily_sales = 0
+            elif random.random() < 0.02:
+                daily_sales = int(daily_sales * 2)
+            
+            sales.append(daily_sales)
+        
+        return sales
+    
+    def _is_delivery_day(self, date):
+        """Mon=0, Tue=1, Thu=3, Fri=4"""
+        return date.weekday() in [0, 1, 3, 4]
+    
+    def _schedule_initial_deliveries(self, weeks=60):
+        """Pre-schedule deliveries for the year with slower initial learning"""
+        check_date = self.current_date
+        for day_offset in range(weeks * 7):
+            if self._is_delivery_day(check_date):
+                # First 2 weeks: use smaller initial quantity (slower learning)
+                if day_offset < self.initial_learning_days:
+                    self.scheduled_deliveries[check_date] = self.initial_quantity
+                else:
+                    self.scheduled_deliveries[check_date] = self.default_quantity
+            check_date += timedelta(days=1)
+    
+    def _get_upcoming_delivery_dates(self, count=15):
+        """Get next N delivery dates"""
+        dates = []
+        check_date = self.current_date
+        while len(dates) < count:
+            if self._is_delivery_day(check_date):
+                dates.append(check_date)
+            check_date += timedelta(days=1)
+        return dates
+    
+    def _get_editable_dates(self):
+        """4th delivery onward is editable"""
+        upcoming = self._get_upcoming_delivery_dates(15)
+        return upcoming[3:] if len(upcoming) > 3 else []
+    
+    def get_current_stock(self):
+        """Total in-stock inventory"""
+        return sum(b['remaining'] for b in self.inventory if b['status'] == 'in_stock')
+    
+    def deliver_bread(self):
+        """Deliver scheduled quantity"""
+        qty = self.scheduled_deliveries.get(self.current_date, 0)
+        
+        if qty > 0:
+            expiry = self.current_date + timedelta(days=self.shelf_life)
+            self.inventory.append({
+                'delivered': self.current_date,
+                'expiry': expiry,
+                'original_qty': qty,
+                'remaining': qty,
+                'sold': 0,
+                'status': 'in_stock'
+            })
+            self.total_delivered += qty
+            return qty
+        return 0
+    
+    def process_daily_sales(self):
+        """Hidden sales consume from oldest batches (FIFO)"""
+        sales_today = self.hidden_sales_trend[self.day]
+        remaining_to_sell = sales_today
+        actual_sold = 0
+        
+        in_stock = sorted(
+            [b for b in self.inventory if b['status'] == 'in_stock'],
+            key=lambda x: x['delivered']
+        )
+        
+        for batch in in_stock:
+            if remaining_to_sell <= 0:
+                break
+            
+            can_sell = min(batch['remaining'], remaining_to_sell)
+            batch['remaining'] -= can_sell
+            batch['sold'] += can_sell
+            remaining_to_sell -= can_sell
+            actual_sold += can_sell
+        
+        self.total_sold += actual_sold
+        return actual_sold
+    
+    def check_expiry(self):
+        """Check for expired batches and record returns"""
+        returns_today = 0
+        
+        for batch in self.inventory:
+            if batch['status'] == 'in_stock' and batch['expiry'] <= self.current_date:
+                batch['status'] = 'expired'
+                returned = batch['remaining']
+                returns_today += returned
+                self.total_returned += returned
+                
+                return_pct = (returned / batch['original_qty']) * 100 if batch['original_qty'] > 0 else 0
+                
+                self.observed_returns.append({
+                    'date': self.current_date,
+                    'batch_delivered': batch['delivered'],
+                    'original_qty': batch['original_qty'],
+                    'sold': batch['sold'],
+                    'returned': returned,
+                    'return_pct': return_pct
+                })
+        
+        return returns_today
+    
+    def _calculate_trend_direction(self) -> str:
+        """Detect if returns are rising or falling"""
+        if len(self.observed_returns) < 4:
+            return 'unknown'
+        
+        recent = self.observed_returns[-3:]
+        older = self.observed_returns[-6:-3] if len(self.observed_returns) >= 6 else self.observed_returns[:3]
+        
+        recent_avg = sum(r['return_pct'] for r in recent) / len(recent)
+        older_avg = sum(r['return_pct'] for r in older) / len(older)
+        
+        if recent_avg > older_avg + 5:
+            return 'rising'
+        elif recent_avg < older_avg - 5:
+            return 'falling'
+        else:
+            return 'stable'
+    
+    def _get_biweekly_return_rate(self) -> float:
+        """
+        Calculate 14-day (2-week) rolling average return rate instead of daily snapshots.
+        This smooths out daily fluctuations and prevents over-correction.
+        
+        2 weeks is better than 1 week because:
+        - 12-day shelf life means 1 week doesn't capture full batch lifecycle
+        - Smooths out weekend/weekday patterns
+        - Reduces knee-jerk reactions to single bad batches
+        
+        Returns aggregated data from the past 14 days of observed returns.
+        """
+        if not self.observed_returns:
+            return 0.0
+        
+        # Get returns from last 14 days (2 weeks)
+        two_weeks_ago = self.current_date - timedelta(days=14)
+        biweekly_returns = [
+            r for r in self.observed_returns 
+            if r['date'] >= two_weeks_ago
+        ]
+        
+        if not biweekly_returns:
+            # Fall back to last 6 observations if no data in 14-day window
+            biweekly_returns = self.observed_returns[-6:] if len(self.observed_returns) >= 6 else self.observed_returns
+        
+        # Calculate total delivered and returned over 2 weeks
+        total_delivered = sum(r['original_qty'] for r in biweekly_returns)
+        total_returned = sum(r['returned'] for r in biweekly_returns)
+        
+        if total_delivered == 0:
+            return 0.0
+        
+        return (total_returned / total_delivered) * 100
+    
+    def get_ai_observable_data(self):
+        """Return only what the AI operator can see"""
+        # Use 14-day (2-week) rolling average instead of daily snapshots
+        biweekly_return_rate = self._get_biweekly_return_rate()
+        
+        # Also calculate all-time average for reference
+        avg_return = 0.0
+        if self.observed_returns:
+            avg_return = sum(r['return_pct'] for r in self.observed_returns) / len(self.observed_returns)
+        
+        days_since_return = 0
+        if self.observed_returns:
+            last_return_date = self.observed_returns[-1]['date']
+            days_since_return = (self.current_date - last_return_date).days
+        
+        # Serialize return_observations with string dates for pattern detection
+        serialized_returns = []
+        for obs in self.observed_returns[-10:]:
+            serialized = {
+                'date': obs['date'].strftime('%Y-%m-%d') if hasattr(obs['date'], 'strftime') else obs['date'],
+                'returned': obs.get('returned', 0),
+                'delivered': obs.get('original_qty', 10),
+                'return_pct': obs.get('return_pct', 0)
+            }
+            serialized_returns.append(serialized)
+        
+        return {
+            'current_stock': self.get_current_stock(),
+            'return_observations': serialized_returns,
+            'biweekly_return_rate': biweekly_return_rate,  # PRIMARY: 14-day rolling average (use this!)
+            'avg_return_rate': avg_return,  # SECONDARY: All-time average (for reference)
+            'trend_direction': self._calculate_trend_direction(),
+            'days_since_return': days_since_return,
+            'num_observations': len(self.observed_returns),
+            'current_day': self.day,  # For seasonal awareness after 30 days
+            'upcoming_deliveries': self._get_upcoming_schedule(),
+            'editable_dates': [(d.strftime('%Y-%m-%d'), self.scheduled_deliveries.get(d, 10)) 
+                              for d in self._get_editable_dates()[:10]]
+        }
+    
+    def _get_upcoming_schedule(self):
+        """Get upcoming delivery schedule"""
+        upcoming = self._get_upcoming_delivery_dates(8)
+        return [(d.strftime('%Y-%m-%d'), self.scheduled_deliveries.get(d, 10)) for d in upcoming]
+    
+    def apply_ai_decisions(self, decisions: List[Dict], reason: str):
+        """Apply AI's decisions to modify delivery schedule"""
+        current_stock = self.get_current_stock()
+        
+        for decision in decisions:
+            target_date = datetime.strptime(decision['date'], '%Y-%m-%d')
+            old_qty = self.scheduled_deliveries.get(target_date, 10)
+            new_qty = decision['new_qty']
+            
+            # MINIMUM QUANTITY FLOOR: Never go below 5 unless stock is critically high (>50)
+            # This prevents empty shelf situations
+            if new_qty < 5 and current_stock <= 50:
+                new_qty = 5  # Enforce minimum to prevent stockouts
+            
+            self.scheduled_deliveries[target_date] = new_qty
+            
+            self.ai_decisions.append({
+                'day': self.day,
+                'date': self.current_date,
+                'target_date': target_date,
+                'old_qty': old_qty,
+                'new_qty': new_qty,
+                'reason': reason
+            })
+    
+    def record_daily_stats(self):
+        """Record stats for graphing"""
+        self.dates.append(self.current_date)
+        self.daily_stock.append(self.get_current_stock())
+        self.daily_sales.append(self.hidden_sales_trend[self.day])
+        
+        delivered = self.scheduled_deliveries.get(self.current_date, 0)
+        self.daily_delivered.append(delivered if self._is_delivery_day(self.current_date) else 0)
+        
+        if self.total_delivered > 0:
+            self.daily_return_rates.append((self.total_returned / self.total_delivered) * 100)
+        else:
+            self.daily_return_rates.append(0)
+    
+    def run_simulation(self, verbose=True):
+        """Run the full 1-year simulation"""
+        print("\n" + "="*70)
+        print("   BREAD SIMULATION v4 - 1 YEAR WITH QWEN AI OPERATOR")
+        print("="*70)
+        print(f"Duration: {self.total_days} days ({self.total_days // 30} months)")
+        print(f"AI Operator: {'Qwen 7B' if self.use_qwen and QWEN_AVAILABLE else 'Rule-Based Fallback'}")
+        print(f"Target Return Rate: 5-10%")
+        print(f"Sales trend: HIDDEN (fluctuating seasonal pattern)")
+        print("="*70)
+        
+        for day in range(self.total_days):
+            self.day = day
+            
+            self.record_daily_stats()
+            
+            delivered = self.deliver_bread() if self._is_delivery_day(self.current_date) else 0
+            
+            sales = self.process_daily_sales()
+            
+            # Track zero stock days (empty shelves = lost sales)
+            current_stock = self.get_current_stock()
+            if current_stock == 0:
+                self.zero_stock_days.append({
+                    'day': day,
+                    'date': self.current_date.strftime('%b %d'),
+                    'weekday': self.current_date.strftime('%A')
+                })
+            
+            returns = self.check_expiry()
+            
+            if returns > 0 and verbose:
+                print(f"\nDay {day} ({self.current_date.strftime('%b %d')}): EXPIRY - {returns} returned")
+            
+            if self.ai_operator and len(self.observed_returns) >= 3:
+                observable = self.get_ai_observable_data()
+                decisions, reason = self.ai_operator.get_decisions(observable)
+                
+                if decisions:
+                    self.apply_ai_decisions(decisions, reason)
+                    if verbose:
+                        print(f"  AI: {reason}")
+                        for d in decisions:
+                            print(f"      {d['date']} -> {d['new_qty']} loaves")
+            
+            if verbose and day % 30 == 0:
+                return_rate = (self.total_returned / self.total_delivered * 100) if self.total_delivered > 0 else 0
+                print(f"\n--- Month {day // 30} ({self.current_date.strftime('%b %Y')}) ---")
+                print(f"Stock: {self.get_current_stock()} | "
+                      f"Delivered: {self.total_delivered} | "
+                      f"Sold: {self.total_sold} | "
+                      f"Returned: {self.total_returned} | "
+                      f"Return Rate: {return_rate:.1f}%")
+            
+            self.current_date += timedelta(days=1)
+        
+        self.final_report()
+        self.generate_graphs()
+    
+    def final_report(self):
+        """Print final statistics and grade the AI"""
+        print("\n" + "="*70)
+        print("   FINAL SIMULATION REPORT - 1 YEAR")
+        print("="*70)
+        print(f"Days Simulated: {self.total_days}")
+        print(f"Total Delivered: {self.total_delivered}")
+        print(f"Total Sold: {self.total_sold}")
+        print(f"Total Returned: {self.total_returned}")
+        
+        if self.total_delivered > 0:
+            return_rate = (self.total_returned / self.total_delivered) * 100
+            sell_rate = (self.total_sold / self.total_delivered) * 100
+            print(f"\nFinal Return Rate: {return_rate:.1f}%")
+            print(f"Sell-Through Rate: {sell_rate:.1f}%")
+            
+            print("\n" + "-"*40)
+            print("AI PERFORMANCE GRADE:")
+            print("-"*40)
+            
+            if 5 <= return_rate <= 10:
+                grade = "A+"
+                comment = "PERFECT! Optimal balance between availability and waste."
+            elif 3 <= return_rate < 5:
+                grade = "A"
+                comment = "Excellent! Slight risk of empty shelves."
+            elif 10 < return_rate <= 15:
+                grade = "B+"
+                comment = "Good, but slightly over-ordering."
+            elif return_rate < 3:
+                grade = "B"
+                comment = "Too aggressive - likely empty shelves and lost sales."
+            elif 15 < return_rate <= 20:
+                grade = "C+"
+                comment = "Needs improvement - noticeable waste."
+            elif return_rate < 1:
+                grade = "C"
+                comment = "Shelves empty too often - customers leaving!"
+            elif 20 < return_rate <= 30:
+                grade = "D"
+                comment = "Poor - significant waste, AI needs tuning."
+            else:
+                grade = "F"
+                comment = "Failing - major waste problem or no AI intervention."
+            
+            print(f"Grade: {grade}")
+            print(f"Comment: {comment}")
+        
+        print(f"\nAI Decisions Made: {len(self.ai_decisions)}")
+        
+        increase_count = sum(1 for d in self.ai_decisions if d['new_qty'] > d['old_qty'])
+        decrease_count = sum(1 for d in self.ai_decisions if d['new_qty'] < d['old_qty'])
+        cancel_count = sum(1 for d in self.ai_decisions if d['new_qty'] == 0)
+        
+        print(f"  - Increases: {increase_count}")
+        print(f"  - Decreases: {decrease_count}")
+        print(f"  - Cancellations: {cancel_count}")
+        
+        # Report zero-stock days (empty shelves = lost sales!)
+        print("\n" + "-"*40)
+        print("ZERO-STOCK DAYS (Empty Shelves):")
+        print("-"*40)
+        if self.zero_stock_days:
+            print(f"Total Days with Empty Shelves: {len(self.zero_stock_days)}")
+            print(f"Percentage of Days: {len(self.zero_stock_days)/self.total_days*100:.1f}%")
+            print("\nDays with Zero Stock:")
+            for zs in self.zero_stock_days[:20]:  # Show first 20
+                print(f"  Day {zs['day']} ({zs['date']}, {zs['weekday']})")
+            if len(self.zero_stock_days) > 20:
+                print(f"  ... and {len(self.zero_stock_days) - 20} more days")
+        else:
+            print("EXCELLENT! No days with empty shelves!")
+        
+        print("\nLast 10 AI Decisions:")
+        for d in self.ai_decisions[-10:]:
+            print(f"  Day {d['day']}: {d['target_date'].strftime('%b %d')} "
+                  f"{d['old_qty']} -> {d['new_qty']} ({d['reason'][:50]}...)")
+    
+    def generate_graphs(self):
+        """Generate comprehensive visualization graphs for 1 year"""
+        fig, axes = plt.subplots(4, 1, figsize=(16, 14), sharex=True)
+        
+        plot_dates = self.dates
+        
+        ax1 = axes[0]
+        ax1.fill_between(plot_dates, self.daily_stock, alpha=0.3, color='blue')
+        ax1.plot(plot_dates, self.daily_stock, 'b-', linewidth=1, label='Current Stock')
+        ax1.axhline(y=30, color='orange', linestyle='--', alpha=0.5, label='Low Stock Warning')
+        ax1.axhline(y=60, color='red', linestyle='--', alpha=0.5, label='Overstock Warning')
+        ax1.set_ylabel('Stock Level')
+        ax1.set_title('Daily Stock Levels')
+        ax1.legend(loc='upper right')
+        ax1.grid(True, alpha=0.3)
+        
+        ax2 = axes[1]
+        sales_data = self.hidden_sales_trend[:len(plot_dates)]
+        ax2.bar(plot_dates, sales_data, color='green', alpha=0.4, width=1.0)
+        window = 14
+        if len(sales_data) >= window:
+            moving_avg = [sum(sales_data[max(0,i-window):i+1])/min(i+1, window) 
+                          for i in range(len(sales_data))]
+            ax2.plot(plot_dates, moving_avg, 'darkgreen', linewidth=2, label=f'{window}-day Moving Avg')
+        ax2.set_ylabel('Units Sold')
+        ax2.set_title('Hidden Sales Trend (Revealed Post-Simulation)')
+        ax2.legend(loc='upper right')
+        ax2.grid(True, alpha=0.3)
+        
+        ax3 = axes[2]
+        ax3.plot(plot_dates, self.daily_return_rates, 'r-', linewidth=1.5, label='Cumulative Return Rate')
+        ax3.axhline(y=5, color='green', linestyle='--', alpha=0.7, label='Target Min (5%)')
+        ax3.axhline(y=10, color='green', linestyle='--', alpha=0.7, label='Target Max (10%)')
+        ax3.fill_between(plot_dates, 5, 10, alpha=0.2, color='green', label='Optimal Zone')
+        ax3.set_ylabel('Return Rate (%)')
+        ax3.set_title('Return Rate Over Time (Target: 5-10%)')
+        ax3.legend(loc='upper right')
+        ax3.grid(True, alpha=0.3)
+        ax3.set_ylim(0, max(30, max(self.daily_return_rates) + 5))
+        
+        ax4 = axes[3]
+        delivery_dates = [d for d, qty in zip(plot_dates, self.daily_delivered) if qty > 0]
+        delivery_qtys = [qty for qty in self.daily_delivered if qty > 0]
+        ax4.bar(delivery_dates, delivery_qtys, color='blue', alpha=0.6, label='Deliveries', width=1.0)
+        
+        if self.observed_returns:
+            return_dates = [r['date'] for r in self.observed_returns if r['returned'] > 0]
+            return_qtys = [r['returned'] for r in self.observed_returns if r['returned'] > 0]
+            if return_dates:
+                ax4.bar(return_dates, return_qtys, color='red', alpha=0.8, label='Returns', width=1.0)
+        
+        ax4.set_ylabel('Units')
+        ax4.set_xlabel('Date')
+        ax4.set_title('Deliveries vs Returns')
+        ax4.legend(loc='upper right')
+        ax4.grid(True, alpha=0.3)
+        
+        for ax in axes:
+            ax.xaxis.set_major_locator(mdates.MonthLocator())
+            ax.xaxis.set_major_formatter(mdates.DateFormatter('%b'))
+        
+        plt.xticks(rotation=45)
+        plt.tight_layout()
+        
+        filename = f"bread_simulation_1year_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        plt.savefig(filename, dpi=150, bbox_inches='tight')
+        print(f"\nGraph saved: {filename}")
+        
+        try:
+            plt.show()
+        except:
+            pass
+
+
+if __name__ == "__main__":
+    print("Starting 1-Year Bread Simulation with AI Operator...")
+    print("This may take a moment...\n")
+    
+    random.seed(42)
+    
+    sim = BreadSimulatorV4(total_days=365, use_qwen=True)
+    sim.run_simulation(verbose=True)

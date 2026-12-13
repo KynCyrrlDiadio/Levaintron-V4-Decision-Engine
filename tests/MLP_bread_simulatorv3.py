@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""
+Bread Delivery Simulation - MLP Version (v3 - Fixed)
+- Uses trained MLP (~3K params) instead of DeepSeek/Qwen LLM
+- Lightning fast: microseconds vs seconds per decision
+- v2 FIXES: Seasonal-aware initial orders, stockout override
+
+For Levaintron-V4-Decision-Engine project.
+"""
+
+import math
+import random
+import json
+from datetime import datetime, timedelta
+from collections import defaultdict
+from typing import Dict, List, Tuple
+import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
+import sys
+from pathlib import Path
+
+# Add project root to path
+PROJECT_ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+# Import MLP decision tools
+try:
+    from Application_env.ai_orchestrator.mlp_decision_tools import mlp_order_decision
+    MLP_AVAILABLE = True
+    print("MLP Engine loaded successfully!")
+except ImportError as e:
+    print(f"Warning: MLP not available ({e}), using rule-based fallback")
+    MLP_AVAILABLE = False
+
+
+class MLPBreadOperator:
+    """MLP-based AI operator for bread ordering decisions - FAST!"""
+
+    def __init__(self):
+        self.available = MLP_AVAILABLE
+        self.decision_history = []
+        self.modified_dates = set()
+        self.consecutive_stockout_days = 0
+
+    def _get_seasonal_info(self, current_day: int, start_date: datetime) -> Dict:
+        """Calculate seasonal demand information."""
+        current_date = start_date + timedelta(days=current_day)
+        day_of_year = current_date.timetuple().tm_yday
+
+        # v7: INVERTED sine wave - winter peak, summer trough
+        seasonal_multiplier = 0.8 - 0.4 * math.sin(2 * math.pi * day_of_year / 365 - math.pi / 2)
+
+        month = current_date.month
+        if month in [11, 12, 1, 2]:
+            season = 'winter'
+            demand_level = 'peak'
+            recommended_base = 10
+        elif month in [3, 4, 5]:
+            season = 'spring'
+            demand_level = 'falling'
+            recommended_base = 7 if month == 4 else (10 if month == 3 else 5)
+        elif month in [6, 7, 8]:
+            season = 'summer'
+            demand_level = 'low'
+            recommended_base = 5
+        else:
+            season = 'fall'
+            demand_level = 'rising'
+            recommended_base = 10 if month >= 10 else 7
+
+        return {
+            'season': season,
+            'demand_level': demand_level,
+            'seasonal_multiplier': seasonal_multiplier,
+            'recommended_base': recommended_base,
+            'month': current_date.strftime('%B'),
+            'day_of_year': day_of_year
+        }
+
+    def _snap_to_increment(self, qty: int) -> int:
+        """Snap quantity to nearest 5-unit increment (0, 5, 10)"""
+        valid_quantities = [0, 5, 10]
+        return min(valid_quantities, key=lambda x: abs(x - qty))
+
+    def get_decisions(self, observable_data: Dict) -> Tuple[List[Dict], str]:
+        """Get MLP-based decisions - FAST!"""
+        
+        # Extract observable features
+        current_stock = observable_data.get('current_stock', 15)
+        biweekly_rate = observable_data.get('biweekly_return_rate', 
+                                             observable_data.get('avg_return_rate', 12))
+        seasonal_info = observable_data.get('seasonal_info', {})
+        editable_dates = observable_data.get('editable_dates', [])
+        
+        # Track stockout severity
+        if current_stock == 0:
+            self.consecutive_stockout_days += 1
+        else:
+            self.consecutive_stockout_days = 0
+        
+        # CRITICAL: Stockout override - clear cooldowns if we're out of stock!
+        critical_stockout = current_stock == 0 or self.consecutive_stockout_days > 2
+        if critical_stockout and biweekly_rate < 10:
+            # Clear cooldowns to allow emergency reordering
+            self.modified_dates.clear()
+        
+        # Convert return rate to approximate sales rate
+        estimated_sales_rate = max(1.0, 6.0 - (biweekly_rate / 5.0))
+        
+        # Weather score from seasonal info
+        weather_score = seasonal_info.get('seasonal_multiplier', 0.7)
+        
+        # Check if holiday season
+        season = seasonal_info.get('season', 'unknown')
+        is_holiday = season == 'winter'
+        recommended_base = seasonal_info.get('recommended_base', 5)
+        
+        decisions = []
+        
+        if not self.available:
+            return self._fallback_decisions(observable_data)
+        
+        # Get MLP recommendation for current situation
+        result = mlp_order_decision(
+            current_inventory=current_stock,
+            recent_sales_rate=estimated_sales_rate,
+            weather_score=weather_score,
+            is_holiday=is_holiday
+        )
+        
+        mlp_decision = result['decision']
+        confidence = result['confidence']
+        
+        # Determine target order quantity
+        if critical_stockout or biweekly_rate < 5:
+            # EMERGENCY: Stockout or very low returns -> maximize orders
+            target_qty = 10
+            change_reason = "STOCKOUT OVERRIDE"
+        elif biweekly_rate < 10:
+            # Under-ordering -> increase
+            target_qty = 10
+            change_reason = "Low returns, increasing"
+        elif biweekly_rate > 20:
+            # Over-ordering -> decrease
+            target_qty = 5
+            change_reason = "High returns, decreasing"
+        elif biweekly_rate > 15:
+            # Slightly over -> slight decrease
+            target_qty = max(5, recommended_base - 5)
+            change_reason = "Moderate returns, slight decrease"
+        else:
+            # Optimal range 10-15% -> use MLP or seasonal
+            target_qty = mlp_decision if confidence > 0.7 else recommended_base
+            change_reason = f"MLP decision ({confidence:.0%})"
+        
+        # Apply to multiple editable deliveries if needed
+        changes_made = 0
+        max_changes = 3 if critical_stockout else 1
+        
+        for date_info in editable_dates[:7]:
+            if changes_made >= max_changes:
+                break
+                
+            if isinstance(date_info, (list, tuple)):
+                date, current_qty = date_info[0], date_info[1]
+            else:
+                continue
+                
+            date_str = date.strftime('%Y-%m-%d') if hasattr(date, 'strftime') else str(date)
+            
+            # Skip already modified dates (unless critical stockout)
+            if date_str in self.modified_dates and not critical_stockout:
+                continue
+            
+            # Check if change is needed
+            if target_qty != current_qty:
+                decisions.append({'date': date_str, 'new_qty': target_qty})
+                self.modified_dates.add(date_str)
+                changes_made += 1
+        
+        reasoning = (f"{change_reason}. MLP: {mlp_decision} ({confidence:.0%}). "
+                     f"Returns: {biweekly_rate:.1f}%, Season: {season}, Stock: {current_stock}")
+        
+        return decisions, reasoning
+
+    def _fallback_decisions(self, observable_data: Dict) -> Tuple[List[Dict], str]:
+        """Rule-based fallback when MLP not available."""
+        current_stock = observable_data.get('current_stock', 15)
+        biweekly_rate = observable_data.get('biweekly_return_rate', 12)
+        seasonal_info = observable_data.get('seasonal_info', {})
+        editable_dates = observable_data.get('editable_dates', [])
+        
+        decisions = []
+        recommended_base = seasonal_info.get('recommended_base', 5)
+        
+        # Stockout override
+        if current_stock == 0 and biweekly_rate < 10:
+            target_qty = 10
+        elif biweekly_rate > 20:
+            target_qty = 5
+        elif biweekly_rate < 10:
+            target_qty = 10
+        else:
+            target_qty = recommended_base
+        
+        for date_info in editable_dates[:3]:
+            if isinstance(date_info, (list, tuple)):
+                date, current_qty = date_info[0], date_info[1]
+            else:
+                continue
+                
+            date_str = date.strftime('%Y-%m-%d') if hasattr(date, 'strftime') else str(date)
+            
+            if date_str in self.modified_dates:
+                continue
+            
+            if target_qty != current_qty:
+                decisions.append({'date': date_str, 'new_qty': target_qty})
+                self.modified_dates.add(date_str)
+                break
+        
+        return decisions, f"Fallback: Returns {biweekly_rate:.1f}%, target {target_qty}"
+
+
+class BreadSimulator:
+    """Bread delivery simulation with MLP decision engine."""
+
+    def __init__(self, simulation_days: int = 365, start_date: datetime = None):
+        self.simulation_days = simulation_days
+        self.start_date = start_date or datetime(2025, 1, 1)
+        
+        # State
+        self.current_stock = 20  # v2: Start with more stock
+        self.total_delivered = 0
+        self.total_sold = 0
+        self.total_returned = 0
+        
+        # Tracking
+        self.daily_records = []
+        self.return_observations = []
+        self.stockout_days = 0
+        
+        # Schedule: deliveries every 3 days (Mon, Thu pattern)
+        self.delivery_schedule = {}
+        self._generate_initial_schedule()
+        
+        # AI Operator
+        self.operator = MLPBreadOperator()
+
+    def _generate_initial_schedule(self):
+        """
+        Generate initial delivery schedule with SEASONAL awareness.
+        v3 FIX: More frequent deliveries in high-demand seasons.
+        """
+        for day in range(self.simulation_days + 30):
+            date = self.start_date + timedelta(days=day)
+            month = date.month
+            weekday = date.weekday()
+            
+            # v3 FIX: Seasonal delivery frequency
+            if month in [11, 12, 1, 2, 3, 10]:
+                # HIGH demand (winter + transition): Mon, Wed, Fri (3x/week)
+                delivery_days = [0, 2, 4]
+                initial_qty = 10
+            elif month in [4, 5, 9]:
+                # MEDIUM demand (spring/fall): Mon, Thu (2x/week)
+                delivery_days = [0, 3]
+                initial_qty = 7
+            else:
+                # LOW demand (summer): Mon, Thu (2x/week)
+                delivery_days = [0, 3]
+                initial_qty = 5
+            
+            if weekday in delivery_days:
+                self.delivery_schedule[date] = initial_qty
+
+    def _get_seasonal_multiplier(self, day: int) -> float:
+        """Get seasonal demand multiplier (inverted for bread)."""
+        day_of_year = (self.start_date + timedelta(days=day)).timetuple().tm_yday
+        return 0.8 - 0.4 * math.sin(2 * math.pi * day_of_year / 365 - math.pi / 2)
+
+    def _simulate_sales(self, day: int) -> int:
+        """Simulate daily sales based on stock and season."""
+        if self.current_stock <= 0:
+            return 0
+        
+        seasonal_mult = self._get_seasonal_multiplier(day)
+        
+        # Base demand with some randomness
+        base_demand = 3.5 + random.uniform(-0.5, 0.5)  # v2: Slightly lower base
+        demand = base_demand * seasonal_mult
+        
+        # Weekend effect
+        current_date = self.start_date + timedelta(days=day)
+        if current_date.weekday() in [5, 6]:
+            demand *= 1.15
+        
+        # Can't sell more than we have
+        actual_sales = min(int(demand + 0.5), self.current_stock)
+        return actual_sales
+
+    def _calculate_returns(self, day: int) -> int:
+        """
+        Calculate expired bread based on stock age.
+        More realistic: bread expires after ~3 days.
+        """
+        if self.current_stock <= 0:
+            return 0
+        
+        # Higher stock = more likely to have old bread
+        # Returns probability increases with stock level
+        if self.current_stock > 15:
+            return_prob = 0.4
+            max_returns = 3
+        elif self.current_stock > 10:
+            return_prob = 0.3
+            max_returns = 2
+        elif self.current_stock > 5:
+            return_prob = 0.2
+            max_returns = 1
+        else:
+            return_prob = 0.1
+            max_returns = 1
+        
+        if random.random() < return_prob:
+            returns = random.randint(1, max_returns)
+            return min(returns, self.current_stock)
+        return 0
+
+    def _get_observable_data(self, day: int) -> Dict:
+        """Build observable data for AI operator."""
+        current_date = self.start_date + timedelta(days=day)
+        
+        # Get editable future deliveries (4+ days out)
+        editable = []
+        for future_day in range(day + 4, min(day + 25, self.simulation_days)):
+            future_date = self.start_date + timedelta(days=future_day)
+            if future_date in self.delivery_schedule:
+                editable.append((future_date, self.delivery_schedule[future_date]))
+        
+        # Calculate biweekly return rate
+        recent_returns = self.return_observations[-14:] if self.return_observations else []
+        if recent_returns:
+            total_ret = sum(r.get('returned', 0) for r in recent_returns)
+            total_del = sum(r.get('delivered', 10) for r in recent_returns)
+            biweekly_rate = (total_ret / max(1, total_del)) * 100
+        else:
+            biweekly_rate = 12.0  # Assume optimal to start
+        
+        # Overall return rate
+        if self.total_delivered > 0:
+            avg_return_rate = (self.total_returned / self.total_delivered) * 100
+        else:
+            avg_return_rate = 0
+        
+        seasonal_info = self.operator._get_seasonal_info(day, self.start_date)
+        
+        return {
+            'current_stock': self.current_stock,
+            'current_day': day,
+            'current_date': current_date.strftime('%Y-%m-%d'),
+            'biweekly_return_rate': biweekly_rate,
+            'avg_return_rate': avg_return_rate,
+            'trend_direction': 'stable',
+            'days_since_return': 1,
+            'editable_dates': editable,
+            'seasonal_info': seasonal_info,
+            'return_observations': self.return_observations[-20:]
+        }
+
+    def run(self, verbose: bool = True) -> Dict:
+        """Run the full simulation."""
+        print("=" * 60)
+        print("Bread Simulation v3 - MLP Decision Engine")
+        print(f"Duration: {self.simulation_days} days")
+        print(f"Start: {self.start_date.strftime('%Y-%m-%d')}")
+        print("v3 FIXES: 3x/week winter deliveries, stockout override")
+        print("=" * 60)
+        
+        for day in range(self.simulation_days):
+            current_date = self.start_date + timedelta(days=day)
+            
+            # Process delivery if scheduled
+            delivery = 0
+            if current_date in self.delivery_schedule:
+                delivery = self.delivery_schedule[current_date]
+                self.current_stock += delivery
+                self.total_delivered += delivery
+            
+            # Simulate sales
+            sales = self._simulate_sales(day)
+            self.current_stock -= sales
+            self.total_sold += sales
+            
+            # Calculate returns
+            returns = self._calculate_returns(day)
+            self.current_stock -= returns
+            self.total_returned += returns
+            
+            # Ensure non-negative stock
+            self.current_stock = max(0, self.current_stock)
+            
+            # Track stockouts
+            if self.current_stock == 0:
+                self.stockout_days += 1
+            
+            # Record
+            self.daily_records.append({
+                'day': day,
+                'date': current_date,
+                'delivery': delivery,
+                'sales': sales,
+                'returns': returns,
+                'stock': self.current_stock
+            })
+            
+            if delivery > 0:
+                self.return_observations.append({
+                    'date': current_date.strftime('%Y-%m-%d'),
+                    'delivered': delivery,
+                    'returned': returns
+                })
+            
+            # AI decisions every 7 days after day 7 (earlier start)
+            if day >= 7 and day % 7 == 0:
+                observable = self._get_observable_data(day)
+                decisions, reasoning = self.operator.get_decisions(observable)
+                
+                for decision in decisions:
+                    date_str = decision['date']
+                    new_qty = decision['new_qty']
+                    
+                    # Apply to schedule
+                    for future_date in self.delivery_schedule:
+                        if future_date.strftime('%Y-%m-%d') == date_str:
+                            self.delivery_schedule[future_date] = new_qty
+                            break
+                
+                if verbose and decisions:
+                    print(f"Day {day:3d} | Stock: {self.current_stock:2d} | "
+                          f"Returns: {observable['biweekly_return_rate']:.1f}% | "
+                          f"Changes: {len(decisions)}")
+        
+        # Final stats
+        final_return_rate = (self.total_returned / max(1, self.total_delivered)) * 100
+        stockout_pct = (self.stockout_days / self.simulation_days) * 100
+        
+        results = {
+            'total_delivered': self.total_delivered,
+            'total_sold': self.total_sold,
+            'total_returned': self.total_returned,
+            'return_rate': final_return_rate,
+            'final_stock': self.current_stock,
+            'stockout_days': self.stockout_days,
+            'stockout_pct': stockout_pct,
+            'days': self.simulation_days
+        }
+        
+        print("\n" + "=" * 60)
+        print("SIMULATION COMPLETE")
+        print("=" * 60)
+        print(f"Total Delivered: {self.total_delivered} loaves")
+        print(f"Total Sold: {self.total_sold} loaves")
+        print(f"Total Returned: {self.total_returned} loaves")
+        print(f"Return Rate: {final_return_rate:.1f}% (Target: 10-15%)")
+        print(f"Stockout Days: {self.stockout_days} ({stockout_pct:.1f}%)")
+        print("=" * 60)
+        
+        # Evaluation
+        if 10 <= final_return_rate <= 15:
+            print("EXCELLENT - Return rate in target range!")
+        elif final_return_rate < 10:
+            print("UNDER-ORDERING - Shelves often empty")
+        else:
+            print("OVER-ORDERING - Too much waste")
+        
+        if stockout_pct > 10:
+            print(f"WARNING: {stockout_pct:.1f}% stockout days - customers unhappy!")
+        
+        return results
+
+    def plot_results(self, save_path: str = None):
+        """Plot simulation results."""
+        if not self.daily_records:
+            print("No data to plot")
+            return
+        
+        fig, axes = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
+        
+        dates = [r['date'] for r in self.daily_records]
+        stocks = [r['stock'] for r in self.daily_records]
+        sales = [r['sales'] for r in self.daily_records]
+        returns = [r['returns'] for r in self.daily_records]
+        
+        # Stock levels
+        axes[0].fill_between(dates, stocks, alpha=0.3, color='blue')
+        axes[0].plot(dates, stocks, 'b-', linewidth=1)
+        axes[0].set_ylabel('Stock Level')
+        axes[0].set_title('Bread Inventory Simulation v3 - MLP Decision Engine')
+        axes[0].axhline(y=10, color='g', linestyle='--', alpha=0.5, label='Min Target')
+        axes[0].axhline(y=20, color='r', linestyle='--', alpha=0.5, label='Max Target')
+        axes[0].legend()
+        axes[0].set_ylim(0, 25)
+        
+        # Sales
+        axes[1].bar(dates, sales, alpha=0.7, color='green', width=1)
+        axes[1].set_ylabel('Daily Sales')
+        
+        # Returns
+        axes[2].bar(dates, returns, alpha=0.7, color='red', width=1)
+        axes[2].set_ylabel('Daily Returns')
+        axes[2].set_xlabel('Date')
+        
+        # Format x-axis
+        for ax in axes:
+            ax.xaxis.set_major_locator(mdates.MonthLocator())
+            ax.xaxis.set_major_formatter(mdates.DateFormatter('%b'))
+        
+        plt.tight_layout()
+        
+        if save_path:
+            plt.savefig(save_path, dpi=150, bbox_inches='tight')
+            print(f"Plot saved to: {save_path}")
+        
+        plt.show()
+
+
+def main():
+    """Run the MLP bread simulation."""
+    import time
+    
+    print("\n" + "=" * 60)
+    print("MLP BREAD SIMULATION v3")
+    print("Using trained neural network for ordering decisions")
+    print("FIXES: Seasonal delivery frequency, stockout override")
+    print("=" * 60 + "\n")
+    
+    start_time = time.time()
+    
+    # Run 1-year simulation
+    sim = BreadSimulator(
+        simulation_days=365,
+        start_date=datetime(2025, 1, 1)
+    )
+    
+    results = sim.run(verbose=True)
+    
+    elapsed = time.time() - start_time
+    print(f"\nSimulation completed in {elapsed:.2f} seconds")
+    
+    # Plot results
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    plot_path = f"bread_simulation_mlp_v3_{timestamp}.png"
+    sim.plot_results(save_path=plot_path)
+    
+    return results
+
+
+if __name__ == "__main__":
+    main()

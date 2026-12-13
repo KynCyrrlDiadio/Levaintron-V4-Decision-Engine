@@ -1,0 +1,30 @@
+[Unit]
+Description=HubBot Order Monitoring Orchestrator
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=demo
+Group=demo
+WorkingDirectory=/home/demo/Levaintron-V4-Decision-Engine/Baseline_HubBot/Application_env/server/python-scraper
+
+# Environment variables
+EnvironmentFile=/etc/levaintron/env
+EnvironmentFile=/home/demo/Levaintron-V4-Decision-Engine/Baseline_HubBot/Application_env/server/python-scraper/hubbot.env
+Environment=PYTHONUNBUFFERED=1
+
+# Main command — activate crumb venv then run orchestrator
+ExecStart=/bin/bash -c 'source /home/demo/Levaintron-V4-Decision-Engine/levaintron/bin/activate && python3 baseline_orchestrator.py'
+
+# Restart policy
+Restart=always
+RestartSec=30
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hubbot
+
+[Install]
+WantedBy=multi-user.target

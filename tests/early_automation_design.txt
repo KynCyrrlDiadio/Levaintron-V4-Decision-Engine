@@ -1,0 +1,14 @@
+  ▎ The first architecture: an LLM agent
+  ▎
+  ▎ This was my very first attempt at automating the ordering hub, and the first design I architected for it. The idea was a local LLM 
+  ▎ acting as an autonomous ordering agent: an open-weights model served through the Ollama inference engine, wrapped in a custom 
+  ▎ harness with a ReAct-style tool-calling loop, and wired into my Selenium integration tools so the model could navigate the hub, 
+  ▎ read inventory, and place orders on its own.
+  ▎
+  ▎ I scrapped it about 10 months ago. Local models hallucinate: they would invent stock levels, product names, and dates, which is 
+  ▎ unacceptable when the output is a real order. The approach was also compute-intensive, needing a multi-GPU workstation just to run 
+  ▎ inference, so it wasn't portable or deployable on the small, dedicated 24/7 server I wanted this to live on.
+  ▎
+  ▎ So I went a different route: a simple feed-forward neural network, an MLP. It's a few thousand parameters instead of billions, runs
+  ▎ on a mini PC's CPU in milliseconds, and it can't hallucinate, because it only ever outputs one of a fixed set of order quantities.
+  ▎ That design became the system that runs in production today.
