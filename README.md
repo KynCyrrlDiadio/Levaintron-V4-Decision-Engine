@@ -217,7 +217,6 @@ demo/mock-ordering-hub/            the mock hub (serve.py, app.js, data.js, hubc
 demo_data/                         demo database dump + setup, date shift and hub seed scripts
 deploy/                            systemd units and deploy helpers (see "Deploy on an always-on server")
 scripts/, tests/                   training scripts, simulators, runners, daemons, offline tests
-docs/                              architecture notes and narration drafts
 ```
 
 ## License
