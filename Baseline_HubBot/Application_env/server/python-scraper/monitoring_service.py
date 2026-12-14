@@ -13,7 +13,7 @@ from product_fo_scraper import (
     scrape_single_store, 
     scrape_all_stores, 
     get_hub_week_number, 
-    ROUTE_3040_STORES
+    ROUTE_STORES
 )
 
 
@@ -296,7 +296,7 @@ def run_monitoring(hash_token, store_ids=None, headless=True, extend_weeks=True)
         if store_ids:
             if isinstance(store_ids, str):
                 store_ids = [store_ids]
-            stores_to_monitor = [{"store_id": sid, "store_name": next((s["store_name"] for s in ROUTE_3040_STORES if s["store_id"] == sid), "Unknown")} for sid in store_ids]
+            stores_to_monitor = [{"store_id": sid, "store_name": next((s["store_name"] for s in ROUTE_STORES if s["store_id"] == sid), "Unknown")} for sid in store_ids]
         else:
             stores_to_monitor = get_enabled_stores(conn)
             if not stores_to_monitor:

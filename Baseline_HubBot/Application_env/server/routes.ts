@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { pollOrders, startPolling, stopPolling, isPollingActive, processManualData } from "./polling-service";
 import { verifyMagicLink, getItems, getDateRange, parseOrders, hasProxyConfigured, parseOrdersFromRawData } from "./hub-api";
-import { ROUTE_3040_STORES, getStoreById } from "./store-config";
+import { ROUTE_STORES, getStoreById } from "./store-config";
 
 // Dynamic import for Puppeteer to avoid blocking startup
 async function getPuppeteerFetcher() {
@@ -208,8 +208,8 @@ export async function registerRoutes(
 
   app.get("/api/stores", (req, res) => {
     res.json({
-      count: ROUTE_3040_STORES.length,
-      stores: ROUTE_3040_STORES,
+      count: ROUTE_STORES.length,
+      stores: ROUTE_STORES,
     });
   });
 

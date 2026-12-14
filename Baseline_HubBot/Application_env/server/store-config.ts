@@ -3,7 +3,7 @@ export interface StoreInfo {
   store_name: string;
 }
 
-export const ROUTE_3040_STORES: StoreInfo[] = [
+export const ROUTE_STORES: StoreInfo[] = [
   { store_id: "70012022", store_name: "BURGER JOINT DEMO 22" },
   { store_id: "70012021", store_name: "BURGER JOINT DEMO 21" },
   { store_id: "70012024", store_name: "BURGER JOINT DEMO 24" },
@@ -41,11 +41,11 @@ export const ROUTE_3040_STORES: StoreInfo[] = [
 ];
 
 export function getStoreById(storeId: string): StoreInfo | undefined {
-  return ROUTE_3040_STORES.find(s => s.store_id === storeId);
+  return ROUTE_STORES.find(s => s.store_id === storeId);
 }
 
 export function getStoreByName(name: string): StoreInfo | undefined {
-  return ROUTE_3040_STORES.find(s => 
+  return ROUTE_STORES.find(s => 
     s.store_name.toLowerCase().includes(name.toLowerCase())
   );
 }

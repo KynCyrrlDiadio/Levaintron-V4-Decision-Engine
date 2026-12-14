@@ -32,7 +32,7 @@ product.
 | Tray balancer (`tests/tray_balancer_daemon.py`) | Rounds a route's loose pieces up to full trays using the grocery stores as filler |
 | Biweekly runner (`Application_env/ai_orchestrator/biweekly_v2/`) | Fixed quantities for slow movers on alternating weeks |
 | TriWeek manager (`Application_env/ai_orchestrator/triweekly_manager.py`) | Fixed quantities every third week |
-| Baseline bot (`Baseline_HubBot/`) | Snapshots the grid and reports changes made outside the pipeline |
+| Baseline bot (`Baseline_HubBot/`) | Snapshots the grid into Postgres and reports changes made outside the pipeline — see [Grid monitoring](#grid-monitoring-the-baseline-hubbot) |
 | Dashboard (`dashboard/`) | React + Express: tokens, returns, Hormuz burn-rate dials, per-product MLP kill switch, pipeline trigger |
 | Mock ordering hub (`demo/mock-ordering-hub/`) | A local stand-in for the supplier's portal: Routes view (one store, all products) and Customers view (one product, every customer on the route) |
 
@@ -196,6 +196,94 @@ Guards that keep it off any other instance on the same machine:
   `levaintron_demo`.
 - The pipeline manager launches from this repo and prefers its `levaintron/`
   virtualenv.
+
+## Grid monitoring: the Baseline HubBot
+
+The hub has no change log. An order cell can be edited by the route operator,
+the store, the supplier or another automation, and the grid only ever shows
+the current number. The Baseline HubBot (`Baseline_HubBot/`) solves that from
+the outside: it reads the whole grid on a schedule, stores each read in
+PostgreSQL, and compares the newest read against a stored reference. Whatever
+differs is a change somebody made.
+
+It was the first component of the project (July 2025) and is the ancestor of
+the Selenium hub tools the MLP pipeline uses: the store switcher, the direct
+cell reader, the product pagination and the week paginator were worked out
+here first.
+
+```
+            reference read                         later reads
+        (after the MLP pipeline)              (every few hours, all day)
+                  │                                      │
+                  ▼                                      ▼
+   ┌──────────────────────────┐          ┌──────────────────────────┐
+   │ BASELINE                 │          │ SNAPSHOT                 │
+   │ store_baselines          │          │ store_snapshots          │
+   │ baseline_products        │◄─compare─│ snapshot_products        │
+   │ kept forever             │          │ pruned after 90/180 days │
+   └──────────────────────────┘          └────────────┬─────────────┘
+                                                      │ one row per changed cell
+                                                      ▼
+                                         ┌──────────────────────────┐
+                                         │ snapshot_diffs           │
+                                         │ store, product, date,    │
+                                         │ old value, new value, Δ  │──► email alert
+                                         └──────────────────────────┘
+```
+
+**Two kinds of read, one scraper.** A *baseline* is a reference copy of the
+grid, taken once a day (`weekly` on Mondays, `daily` otherwise, `on_demand`
+by hand) and never deleted, so baselines accumulate into a permanent
+day-by-day record of the grid. A *snapshot* is a monitoring read: it is
+compared to the active baseline the moment it is taken, the differences are
+written to `snapshot_diffs`, and the snapshot itself is disposable.
+
+**What one read captures.** For each store on the route the scraper switches
+store, sets the product pager to its maximum and walks every page, reading
+for every product and every date column the standing order (S.O.), the
+one-day adjustment (ADJ) and the final order (F.O.), plus the Grand Totals
+row. F.O. is read straight from the cell, so it is captured whether the cell
+is still white (editable) or already grey (committed and locked by the hub).
+
+**The week paginator: a rolling 15-day window.** The hub shows two calendar
+weeks, Sunday to Saturday, so the visible future shrinks from 14 days on
+Sunday to 8 on Saturday. The scraper scrapes the default view, advances the
+hub's week selector by one, scrapes again, takes only the missing days from
+the third week, puts the selector back, and trims the result to exactly 15
+daily columns starting today. Every read covers the same forward distance
+whatever the day of the week, which is what makes two reads comparable.
+
+**How a change is detected.** The active baseline is today's `daily` one if
+it exists, else a recent `on_demand`, else the latest `weekly`. F.O. values
+are compared for the Grand Totals and for every product, matched **by date
+header, not column position**, so a window that has rolled forward a day
+does not produce a wall of false alerts. Each changed cell becomes one
+`snapshot_diffs` row (store, product, date, old value, new value, delta), and
+the notifier emails every diff once.
+
+**Why the baseline waits for the pipeline.** The MLP pipeline writes to the
+same grid. Its daemon drops a marker file when it finishes, and the monitor
+takes the day's baseline only once that marker appears. From then on,
+anything that differs from the baseline was changed by someone other than
+the pipeline.
+
+**Retention.** Baselines and their per-product rows are kept forever.
+Snapshots are pruned after 90 days if they found nothing and 180 days if
+they found a change; diffs are kept 180 days. Frequent "nothing changed"
+reads stay cheap while the long-term record stays complete.
+
+```bash
+cd Baseline_HubBot/Application_env/server/python-scraper
+export HUB_HASH_TOKEN=demo                               # any value for the mock hub
+
+python baseline_service.py   --mode enable-stores --store-ids 70012004
+python baseline_service.py   --hash "$HUB_HASH_TOKEN" --mode baseline --baseline-type on_demand
+python monitoring_service.py --hash "$HUB_HASH_TOKEN" --mode monitor
+python monitoring_service.py --mode recent-changes --hours 24
+```
+
+Schedulers, the full table list, every command and the bot's limits are in
+[Baseline_HubBot/README.md](Baseline_HubBot/README.md).
 
 ## Known rough edges (inherited from the production code as-is)
 

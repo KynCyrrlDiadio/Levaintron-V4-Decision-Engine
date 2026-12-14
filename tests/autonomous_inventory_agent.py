@@ -1290,7 +1290,7 @@ def main():
     # Initialize agent
     agent = AutonomousOrderingAgent(
         store_id='70012004',
-        store_name='Route3040',
+        store_name='Route',
         model=args.model,
         live=args.live,
         think=args.think,

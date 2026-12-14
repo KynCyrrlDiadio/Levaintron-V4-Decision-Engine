@@ -13,7 +13,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
-ROUTE_3040_STORES = [
+ROUTE_STORES = [
     {"store_id": "70012022", "store_name": "BURGER JOINT DEMO 22"},
     {"store_id": "70012021", "store_name": "BURGER JOINT DEMO 21"},
     {"store_id": "70012024", "store_name": "BURGER JOINT DEMO 24"},
@@ -424,7 +424,7 @@ def scrape_all_stores(hash_token, headless=True, include_products=False):
         "route_id": "7001",
         "hub_week_number": get_hub_week_number(),
         "scraped_at": datetime.now().isoformat(),
-        "total_stores": len(ROUTE_3040_STORES),
+        "total_stores": len(ROUTE_STORES),
         "successful_stores": 0,
         "failed_stores": 0,
         "stores": [],
@@ -441,7 +441,7 @@ def scrape_all_stores(hash_token, headless=True, include_products=False):
         )
         time.sleep(8)
         
-        for store in ROUTE_3040_STORES:
+        for store in ROUTE_STORES:
             print(f"Scraping {store['store_name']} ({store['store_id']})...", file=sys.stderr)
             
             store_result = scrape_single_store(driver, store["store_id"], store["store_name"], include_products)
@@ -474,7 +474,7 @@ def scrape_all_stores(hash_token, headless=True, include_products=False):
 
 def scrape_single(hash_token, store_id, headless=True, include_products=False):
     """Scrape a single store"""
-    store = next((s for s in ROUTE_3040_STORES if s["store_id"] == store_id), None)
+    store = next((s for s in ROUTE_STORES if s["store_id"] == store_id), None)
     store_name = store["store_name"] if store else "Unknown"
     
     driver = None

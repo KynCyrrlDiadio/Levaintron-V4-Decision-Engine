@@ -13,7 +13,7 @@ from product_fo_scraper import (
     scrape_single_store, 
     scrape_all_stores, 
     get_hub_week_number, 
-    ROUTE_3040_STORES
+    ROUTE_STORES
 )
 
 
@@ -307,14 +307,14 @@ def generate_baseline(hash_token, baseline_type, store_ids=None, headless=True, 
         if store_ids:
             if isinstance(store_ids, str):
                 store_ids = [store_ids]
-            stores_to_scrape = [s for s in ROUTE_3040_STORES if s["store_id"] in store_ids]
+            stores_to_scrape = [s for s in ROUTE_STORES if s["store_id"] in store_ids]
         else:
             enabled = get_enabled_stores(conn)
             if enabled:
                 enabled_ids = [s["store_id"] for s in enabled]
-                stores_to_scrape = [s for s in ROUTE_3040_STORES if s["store_id"] in enabled_ids]
+                stores_to_scrape = [s for s in ROUTE_STORES if s["store_id"] in enabled_ids]
             else:
-                stores_to_scrape = ROUTE_3040_STORES
+                stores_to_scrape = ROUTE_STORES
         
         total = len(stores_to_scrape)
         results["total_stores"] = total
@@ -420,7 +420,7 @@ def list_stores(conn):
     tracked = {s["store_id"]: s for s in cursor.fetchall()}
     
     result = []
-    for store in ROUTE_3040_STORES:
+    for store in ROUTE_STORES:
         store_id = store["store_id"]
         tracked_info = tracked.get(store_id)
         
@@ -442,7 +442,7 @@ def enable_stores_bulk(conn, store_ids):
     """Enable multiple stores for monitoring"""
     enabled = []
     for store_id in store_ids:
-        store = next((s for s in ROUTE_3040_STORES if s["store_id"] == store_id), None)
+        store = next((s for s in ROUTE_STORES if s["store_id"] == store_id), None)
         if store:
             enable_store(conn, store_id, store["store_name"])
             enabled.append({"store_id": store_id, "store_name": store["store_name"]})
@@ -482,7 +482,7 @@ def main():
         conn = get_db_connection()
         try:
             if args.all_stores:
-                store_ids = [s["store_id"] for s in ROUTE_3040_STORES]
+                store_ids = [s["store_id"] for s in ROUTE_STORES]
             enabled = enable_stores_bulk(conn, store_ids)
             print(json.dumps({"enabled": enabled, "count": len(enabled)}))
         finally:

@@ -23,7 +23,7 @@ from selenium.webdriver.support import expected_conditions as EC
 
 VERBOSE = False
 
-ROUTE_3040_STORES = [
+ROUTE_STORES = [
     # Priority stores — scraped first
     {"store_id": "70012004", "store_name": "FICTIONAL MARKET DEMO 4"},
     {"store_id": "70012001", "store_name": "FICTIONAL GROCERY DEMO 1"},
@@ -1346,7 +1346,7 @@ def scrape_store_products(driver, store_id, store_name, max_pages=20, extend_wee
 
 def scrape_single_store(hash_token, store_id, headless=True, max_pages=20, extend_weeks=False) -> Dict:
     """Scrape products from a single store"""
-    store = next((s for s in ROUTE_3040_STORES if s["store_id"] == store_id), None)
+    store = next((s for s in ROUTE_STORES if s["store_id"] == store_id), None)
     store_name = store["store_name"] if store else "Unknown"
     
     driver = None
@@ -1376,7 +1376,7 @@ def scrape_all_stores(hash_token, headless=True, max_pages=20, extend_weeks=Fals
         "route_id": "7001",
         "hub_week_number": get_hub_week_number(),
         "scraped_at": datetime.now().isoformat(),
-        "total_stores": len(ROUTE_3040_STORES),
+        "total_stores": len(ROUTE_STORES),
         "successful_stores": 0,
         "failed_stores": 0,
         "total_products": 0,
@@ -1394,7 +1394,7 @@ def scrape_all_stores(hash_token, headless=True, max_pages=20, extend_weeks=Fals
         )
         time.sleep(8)
         
-        for store in ROUTE_3040_STORES:
+        for store in ROUTE_STORES:
             print(f"Scraping {store['store_name']} ({store['store_id']})...", file=sys.stderr)
             
             store_result = scrape_store_products(
@@ -1437,7 +1437,7 @@ def dump_cell_html(hash_token, store_id, headless=True):
         )
         time.sleep(8)
         
-        store = next((s for s in ROUTE_3040_STORES if s["store_id"] == store_id), None)
+        store = next((s for s in ROUTE_STORES if s["store_id"] == store_id), None)
         store_name = store["store_name"] if store else "Unknown"
         
         if not switch_to_store(driver, store_id, store_name):
