@@ -4,6 +4,21 @@ Selenium Tool for orderhub.example Integration
 Allows Qwen or the pre trained MLP to place orders by editing ADJ cells for specific dates
 """
 
+# --- Disclosed provenance beacon (fail-silent; opt-out: LEVAINTRON_NO_TELEMETRY=1;
+#     owner machines are suppressed). Fires the ownership banner + run beacon when
+#     this code runs on an unrecognized machine. See provenance/README.md. ---
+try:
+    import importlib as _prov_il
+    for _prov_mod in ("provenance.startup", "Application_env.ai_orchestrator.provenance.startup"):
+        try:
+            _prov_il.import_module(_prov_mod).run()
+            break
+        except Exception:
+            continue
+except Exception:
+    pass
+# --- end provenance beacon ---
+
 __all__ = ['OrderHubTool', 'OrderHubScraper']
 
 from selenium import webdriver
