@@ -52,7 +52,13 @@ def main() -> int:
         return 2
     since = _read_cursor()
     url = f"{base}/pull?since={urllib.parse.quote(since)}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    # A non-default User-Agent is required: Cloudflare's Browser Integrity Check
+    # bans the stdlib default "Python-urllib/*" UA with edge error 1010 before
+    # the request ever reaches the Worker.
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "levaintron-provenance-pull/1",
+    })
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
             data = json.loads(r.read().decode())
