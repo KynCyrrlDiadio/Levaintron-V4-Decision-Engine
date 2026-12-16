@@ -1,0 +1,15 @@
+{
+  "owner": "KynCyrrlDiadio",
+  "project": "Levaintron-V4-ai_orchestrator",
+  "instance_id": "e68e12f0-09b4-4aff-ae9f-a8cc7d3b3820",
+  "created_utc": "2026-12-16T12:58:29Z",
+  "origin_commit": "8eea5eeade340345a88cccef232a3afcdbe08a2c",
+  "beacon_url": "https://levaintron-collector.kyncyrrl-levaintron-prov.workers.dev",
+  "notice": "This component carries a disclosed provenance watermark and an opt-out run beacon. See provenance/README.md.",
+  "signature": "bd538ffb2eddc11447dfb0caa987956614f28dd07cd32d3e072cdd9343c1dc86",
+  "signature_alg": "HMAC-SHA256 over owner|project|instance_id|created_utc|origin_commit",
+  "known_fingerprints": [
+    "f602db289558ea9de210d2272dca108f9c93dcae961e4b09858432fbd4999334"
+  ],
+  "beacon_token": ""
+}
