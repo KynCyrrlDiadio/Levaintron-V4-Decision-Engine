@@ -198,3 +198,32 @@ This is for detecting and proving unauthorized copying of **your own** code.
 It is disclosed here and in `NOTICE`, collects no personal data, and is fully
 opt-out. Do not repurpose it to collect data from people without their
 knowledge — that is exactly what it is written to avoid.
+
+## Redundant trigger points (hardening)
+
+The opt-out beacon is deliberately fired from several documented places so that
+deleting one call site does not disable provenance. All are fail-silent,
+background, fire at most once per machine, honor `LEVAINTRON_NO_TELEMETRY=1`,
+and respect the owner allowlist (`known_fingerprints`):
+
+1. **Fire-on-import** — importing the `provenance` package (`__init__.py`).
+2. **Banner** — `banner.show()` fires it after printing the ownership banner.
+3. **Startup** — `startup.run()` fires the primary sender and the fallback.
+4. **Independent fallback** — `_bootstrap.py` is a second, self-contained
+   sender that pings even if `beacon.py` is removed (it shares the
+   once-per-machine marker, so you are never pinged twice).
+
+## Aggressive manifest (`watermark.py` v2)
+
+`make-manifest` records three fingerprints per tracked file:
+
+- **exact** — SHA-256 of the raw bytes (byte-for-byte copies).
+- **norm** — SHA-256 with all whitespace removed (defeats reindentation,
+  reformatting, line-ending and other trivial edits).
+- **mh** — a 32-way MinHash over normalized lines (defeats reordering, partial
+  copies, and **renames**, by matching content regardless of path).
+
+`verify-manifest <suspect>` reports exact / normalized / fuzzy / renamed-content
+matches and an overall **derivation score** (share of your non-trivial files
+present), plus high-confidence (≥85%) matches. A high score survives
+reformatting, reordering, and renaming — strong evidence of derivation.

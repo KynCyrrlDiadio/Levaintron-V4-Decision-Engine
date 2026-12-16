@@ -1,29 +1,59 @@
 Levaintron-V4-Decision-Engine
-Copyright (c) 2026 KynCyrrlDiadio. All rights reserved.
+Copyright (c) 2026 KynCyrrlDiadio. All rights reserved except as expressly granted.
 
-OWNERSHIP
-  This software and its model weights, data, and documentation are the work of
-  KynCyrrlDiadio. Authorship is asserted cryptographically: see
-  provenance/provenance.json (an HMAC-signed provenance record) and an
-  Ed25519 signature (provenance/provenance_ed25519.sig) verifiable by anyone
-  with the public key at provenance/provenance_ed25519.pub. Details in
-  provenance/README.md.
+1. LICENSE AND ITS CONDITION
+  This Work is licensed under the MIT License (see the LICENSE file). The MIT
+  permissions — to use, copy, modify, and distribute — are CONDITIONED on
+  retaining, in all copies and substantial portions of the Work, the copyright
+  notice and permission notice. The provenance records, cryptographic
+  signatures, file manifest, watermark identifiers, this NOTICE, and the
+  ownership banner form part of that required notice. Distributing the Work, or
+  a substantial portion of it, with those removed or altered is OUTSIDE the
+  license grant and is therefore unauthorized copying and copyright
+  infringement.
 
-LICENSE
-  See the LICENSE file for the terms under which this code is provided.
-  Use, copying, or distribution outside those terms is not authorized.
+2. OWNERSHIP AND CRYPTOGRAPHIC PROVENANCE
+  This software, including its source code, model weights, data, schemas, and
+  documentation (the "Work"), is the original work of KynCyrrlDiadio (the
+  "Owner"). Origin is asserted cryptographically:
+    - an HMAC-signed provenance record (provenance/provenance.json);
+    - an Ed25519 signature (provenance/provenance_ed25519.sig), verifiable by
+      anyone with the public key (provenance/provenance_ed25519.pub); and
+    - a signed file manifest (provenance/manifest.sig) fingerprinting every
+      file with exact, whitespace-normalized, and MinHash similarity hashes, so
+      derivation is detectable even after reformatting, reordering, or renaming.
+  See provenance/README.md.
 
-DISCLOSED PROVENANCE TELEMETRY
+3. COPYRIGHT MANAGEMENT INFORMATION (CMI)
+  The items listed in section 1 are "copyright management information" within
+  the meaning of 17 U.S.C. § 1202. Intentionally removing, altering, or
+  falsifying any of them, or distributing the Work knowing that such
+  information has been removed or altered, is prohibited and is independently
+  actionable under § 1202 and comparable laws, in addition to the breach of the
+  license condition described in section 1. Doing so does not grant any license.
+
+4. DISCLOSED PROVENANCE TELEMETRY (OPT-OUT)
   This repository contains a disclosed provenance mechanism in provenance/:
-    - a cryptographic watermark proving the copy's origin, and
-    - an opt-out run beacon that, when an endpoint is configured by the owner,
-      sends a single ping the first time the code is run on a machine not on
-      the owner's allowlist.
+    - a cryptographic watermark proving a copy's origin, and
+    - an opt-out run beacon that, when an endpoint is configured by the Owner,
+      sends a single ping the first time the code runs on a machine not on the
+      Owner's allowlist.
   The ping reports: which copy (provenance instance id and commit), a coarse
   platform string and Python version, a salted hash of the hostname, and --
-  disclosed here explicitly -- the OS username and the filesystem path the
-  clone runs from, plus a timestamp. It does NOT send file contents,
-  environment variables, credentials, SSH or browser data, or the raw
-  hostname, and it grants no remote access of any kind.
-  The full field list and how to disable all of it (set the environment
-  variable LEVAINTRON_NO_TELEMETRY=1) are documented in provenance/README.md.
+  disclosed here explicitly -- the OS username and the filesystem path the copy
+  runs from, plus a timestamp. It does NOT send file contents, environment
+  variables, credentials, SSH or browser data, or the raw hostname, and it
+  grants no remote access of any kind.
+  The beacon is fired from multiple documented places (see "Redundant trigger
+  points" in provenance/README.md) so that removing any single call site does
+  not disable it. All of it can be disabled by the person running the code, by
+  setting the environment variable LEVAINTRON_NO_TELEMETRY=1. Disabling the
+  telemetry this way is explicitly supported and is NOT circumvention of CMI;
+  however, removing or altering the watermark, signatures, manifest, NOTICE, or
+  banner is (see sections 1 and 3).
+
+5. RESERVATION OF RIGHTS
+  Except for the permissions expressly granted by the MIT License, the Owner
+  reserves all rights and remedies available at law and in equity, including
+  injunctive relief and statutory damages where available. Nothing here waives
+  any right.
