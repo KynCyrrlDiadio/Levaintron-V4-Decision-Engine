@@ -4,7 +4,7 @@
   "instance_id": "b28f0bd3-9575-4353-aee4-df4b6aee1182",
   "created_utc": "2026-12-16T02:18:00Z",
   "origin_commit": "720f44ad9103fa9149272b83e99bd730fee9ae6b",
-  "beacon_url": "",
+  "beacon_url": "https://levaintron-collector.kyncyrrl-levaintron-prov.workers.dev",
   "notice": "This repository carries a disclosed provenance watermark and an opt-out run beacon. See provenance/README.md.",
   "signature": "0190c4a717022c32a8bfd5ab58d65a1af5d098d3892bc2c8379fc37ceaf2aa13",
   "signature_alg": "HMAC-SHA256 over owner|project|instance_id|created_utc|origin_commit",

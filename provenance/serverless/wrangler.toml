@@ -15,7 +15,7 @@ compatibility_date = "2026-01-01"
 # Create with `wrangler kv namespace create HITS`, then paste its id here:
 [[kv_namespaces]]
 binding = "HITS"
-id = "PASTE_KV_NAMESPACE_ID_HERE"
+id = "1f768da8fc5b4046a73b8e3c3d8143cb"
 
 # Optional non-secret var; the real secrets go via `wrangler secret put`:
 # [vars]
