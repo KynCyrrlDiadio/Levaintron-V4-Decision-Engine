@@ -427,6 +427,14 @@ def run_autonomous_pipeline(mode='live', products=None, headless=True, force_ext
     dry_run = (mode != 'live')
     run_id = f"auto_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
+    # Disclosed provenance: ownership banner + opt-out run beacon.
+    # Fails silently, never blocks the pipeline. See provenance/README.md.
+    try:
+        from provenance import startup as _provenance_startup
+        _provenance_startup.run()
+    except Exception:
+        pass
+
     logger.info(f"{'='*60}")
     logger.info(f"Levaintron Autonomous Pipeline — Run {run_id}")
     logger.info(f"  Mode:     {'LIVE' if not dry_run else 'DRY RUN'}")

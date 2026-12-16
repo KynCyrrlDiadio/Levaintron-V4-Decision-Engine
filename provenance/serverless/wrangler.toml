@@ -1,0 +1,25 @@
+# Cloudflare Worker config for the provenance collector.
+# Deploy:
+#   npm i -g wrangler && wrangler login
+#   wrangler kv namespace create HITS      # copy the returned id below
+#   wrangler secret put PULL_TOKEN          # paste a long random string
+#   # optional: wrangler secret put BEACON_TOKEN
+#   wrangler deploy
+# Then set provenance.json "beacon_url" to the deployed https://...workers.dev/ URL
+# (or your custom domain), and put the SAME PULL_TOKEN in the Beelink puller env.
+
+name = "levaintron-collector"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Create with `wrangler kv namespace create HITS`, then paste its id here:
+[[kv_namespaces]]
+binding = "HITS"
+id = "PASTE_KV_NAMESPACE_ID_HERE"
+
+# Optional non-secret var; the real secrets go via `wrangler secret put`:
+# [vars]
+# BEACON_TOKEN = "optional-noise-filter"
+
+# Recommended: add a Rate Limiting rule in the Cloudflare dashboard
+# (Security -> WAF -> Rate limiting rules) on this route, e.g. 60 req/min/IP.

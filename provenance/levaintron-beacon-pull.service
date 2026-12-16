@@ -1,0 +1,33 @@
+# Pull-and-alert (serverless collector variant). Runs on the Beelink; makes
+# only outbound requests. Paired with levaintron-beacon-pull.timer.
+#   sudo cp provenance/levaintron-beacon-pull.{service,timer} /etc/systemd/system/
+#   sudo cp provenance/pull.env.example /etc/levaintron/pull.env   # edit, chmod 600
+#   sudo systemctl daemon-reload && sudo systemctl enable --now levaintron-beacon-pull.timer
+# Adjust User= and paths to match your clone.
+
+[Unit]
+Description=Levaintron provenance: pull hits from collector and alert
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=demo
+WorkingDirectory=/home/demo/Levaintron-V4-Decision-Engine
+EnvironmentFile=/etc/levaintron/pull.env
+ExecStart=/usr/bin/python3 -m provenance.pull_and_alert
+
+# outbound-only; lock it down
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/demo/Levaintron-V4-Decision-Engine/provenance
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+MemoryMax=128M

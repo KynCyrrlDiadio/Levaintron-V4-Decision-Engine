@@ -1,0 +1,46 @@
+# Beacon receiver, hardened for an internet-exposed (Funnel) endpoint.
+# Install on the Beelink:
+#   sudo cp provenance/levaintron-beacon-receiver.service /etc/systemd/system/
+#   sudo cp provenance/receiver.env.example /etc/levaintron/receiver.env  # then edit, chmod 600
+#   sudo systemctl daemon-reload && sudo systemctl enable --now levaintron-beacon-receiver
+# Adjust User= and the two paths to match where you cloned the repo.
+
+[Unit]
+Description=Levaintron provenance beacon receiver
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=demo
+WorkingDirectory=/home/demo/Levaintron-V4-Decision-Engine
+EnvironmentFile=/etc/levaintron/receiver.env
+ExecStart=/usr/bin/python3 -m provenance.receiver
+Restart=on-failure
+RestartSec=3
+
+# --- sandboxing: this process faces hostile traffic, so lock it down ---
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+# the only path it must write is the hit log inside the repo:
+ReadWritePaths=/home/demo/Levaintron-V4-Decision-Engine/provenance
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+# modest resource ceilings to blunt a flood:
+LimitNOFILE=1024
+TasksMax=64
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

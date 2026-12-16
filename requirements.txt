@@ -1,0 +1,18 @@
+# CPU-only PyTorch wheels (no CUDA needed; the code falls back to CPU)
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# Core runtime: pinned to the versions in the working virtualenv
+torch==2.13.0+cpu
+selenium==4.46.0
+psycopg2-binary==2.9.12
+pytz==2026.3.post1
+
+# Imported by the codebase but absent from the working virtualenv (unpinned)
+numpy
+scipy
+matplotlib
+APScheduler
+PyVirtualDisplay
+pdfplumber
+python-dateutil
+ollama

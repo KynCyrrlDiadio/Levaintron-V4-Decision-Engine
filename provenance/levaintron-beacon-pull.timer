@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll the Levaintron provenance collector for new clone hits
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,29 @@
+Levaintron-V4-Decision-Engine
+Copyright (c) 2026 KynCyrrlDiadio. All rights reserved.
+
+OWNERSHIP
+  This software and its model weights, data, and documentation are the work of
+  KynCyrrlDiadio. Authorship is asserted cryptographically: see
+  provenance/provenance.json (an HMAC-signed provenance record) and an
+  Ed25519 signature (provenance/provenance_ed25519.sig) verifiable by anyone
+  with the public key at provenance/provenance_ed25519.pub. Details in
+  provenance/README.md.
+
+LICENSE
+  See the LICENSE file for the terms under which this code is provided.
+  Use, copying, or distribution outside those terms is not authorized.
+
+DISCLOSED PROVENANCE TELEMETRY
+  This repository contains a disclosed provenance mechanism in provenance/:
+    - a cryptographic watermark proving the copy's origin, and
+    - an opt-out run beacon that, when an endpoint is configured by the owner,
+      sends a single ping the first time the code is run on a machine not on
+      the owner's allowlist.
+  The ping reports: which copy (provenance instance id and commit), a coarse
+  platform string and Python version, a salted hash of the hostname, and --
+  disclosed here explicitly -- the OS username and the filesystem path the
+  clone runs from, plus a timestamp. It does NOT send file contents,
+  environment variables, credentials, SSH or browser data, or the raw
+  hostname, and it grants no remote access of any kind.
+  The full field list and how to disable all of it (set the environment
+  variable LEVAINTRON_NO_TELEMETRY=1) are documented in provenance/README.md.
