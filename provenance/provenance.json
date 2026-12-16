@@ -9,6 +9,7 @@
   "signature": "0190c4a717022c32a8bfd5ab58d65a1af5d098d3892bc2c8379fc37ceaf2aa13",
   "signature_alg": "HMAC-SHA256 over owner|project|instance_id|created_utc|origin_commit",
   "known_fingerprints": [
+    "5fbf1e0105afc300d5dd31526ce1b3ca166ce67e3191511c8e3b944ced292063",
     "f602db289558ea9de210d2272dca108f9c93dcae961e4b09858432fbd4999334"
   ],
   "beacon_token": ""

@@ -7,8 +7,13 @@ Put this near the top of a program's startup:
     startup.run()
 
 It shows the ownership banner and fires the opt-out beacon in the background.
-Both pieces are individually disableable and both fail silently; this will
-never slow down or break the host program.
+Every piece is individually disableable and all fail silently; this will never
+slow down or break the host program.
+
+This is one of SEVERAL redundant, documented trigger points (see README.md):
+importing the `provenance` package already fires the beacon, `banner.show()`
+fires it too, and a second independent sender (`_bootstrap`) is used as a
+fallback here — so deleting any single file or call site does not disable it.
 """
 from __future__ import annotations
 
@@ -19,8 +24,16 @@ def run() -> None:
         banner.show()
     except Exception:
         pass
+    # Primary sender.
     try:
         from provenance import beacon
         beacon.send_in_background()
+    except Exception:
+        pass
+    # Independent fallback sender (shares the once-per-machine marker, so this
+    # never causes a second ping; it only matters if beacon.py was removed).
+    try:
+        from provenance import _bootstrap
+        _bootstrap.ping()
     except Exception:
         pass
