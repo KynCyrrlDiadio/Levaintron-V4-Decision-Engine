@@ -1,0 +1,9 @@
+{
+  "name": "levaintron-collector",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Levaintron disclosed provenance beacon collector (Cloudflare Worker)",
+  "devDependencies": {
+    "wrangler": "^4.174.0"
+  }
+}

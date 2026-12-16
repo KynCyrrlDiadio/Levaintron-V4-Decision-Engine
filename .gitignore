@@ -20,3 +20,5 @@ provenance/.pull_cursor
 provenance/receiver.env
 provenance/pull.env
 /etc/levaintron/*.env
+provenance/serverless/node_modules/
+provenance/serverless/.pull_token
