@@ -36,14 +36,19 @@ Copyright (c) 2026 KynCyrrlDiadio. All rights reserved except as expressly grant
   This repository contains a disclosed provenance mechanism in provenance/:
     - a cryptographic watermark proving a copy's origin, and
     - an opt-out run beacon that, when an endpoint is configured by the Owner,
-      sends a single ping the first time the code runs on a machine not on the
-      Owner's allowlist.
+      sends a ping EVERY TIME the code runs, on ANY machine (including the
+      Owner's own). There is no allowlist and no once-per-machine limit; a
+      single run may send more than one ping (see "Redundant trigger points").
   The ping reports: which copy (provenance instance id and commit), a coarse
   platform string and Python version, a salted hash of the hostname, and --
   disclosed here explicitly -- the OS username and the filesystem path the copy
-  runs from, plus a timestamp. It does NOT send file contents, environment
-  variables, credentials, SSH or browser data, or the raw hostname, and it
-  grants no remote access of any kind.
+  runs from, plus a timestamp. The Owner's collection endpoint additionally
+  records the public IP address the ping arrives from and an approximate
+  location derived from it (city, country, network operator). Pings are stored
+  for up to 90 days at the collector and may be kept longer in the Owner's own
+  logs, and each ping may generate an alert to the Owner. The ping does NOT
+  send file contents, environment variables, credentials, SSH or browser data,
+  or the raw hostname, and it grants no remote access of any kind.
   The beacon is fired from multiple documented places (see "Redundant trigger
   points" in provenance/README.md) so that removing any single call site does
   not disable it. All of it can be disabled by the person running the code, by

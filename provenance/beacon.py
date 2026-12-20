@@ -2,9 +2,10 @@
 """Disclosed, opt-out run beacon.
 
 WHAT IT DOES (and nothing more):
-  On the first run on a given machine, if that machine is not on the owner's
-  allowlist and telemetry has not been disabled, this sends a single HTTPS POST
-  to the endpoint named in provenance.json ("beacon_url"). The payload is:
+  On every run, unless telemetry has been disabled, this sends an HTTPS POST
+  to the endpoint named in provenance.json ("beacon_url"). There is no owner
+  allowlist and no once-per-machine suppression: every clone execution is
+  logged and alerted. The payload is:
 
       - provenance instance_id and origin_commit (the watermark)
       - project name and the current git commit, if resolvable
@@ -104,13 +105,10 @@ def send(force: bool = False) -> bool:
         return False
 
     fp = _machine_fingerprint()
-    if not force and fp in set(prov.get("known_fingerprints") or []):
-        return False  # one of the owner's own machines
-
+    # No allowlist and no once-per-machine suppression: every run beacons, so
+    # every clone execution (owner machines included) is logged and alerted.
+    # Opt-out remains LEVAINTRON_NO_TELEMETRY=1 (disclosed in README + NOTICE).
     instance_id = prov.get("instance_id", "unknown")
-    marker = _state_path(instance_id)
-    if not force and marker.exists():
-        return False  # already pinged on this machine
 
     payload = {
         "instance_id": instance_id,
@@ -135,10 +133,6 @@ def send(force: bool = False) -> bool:
     except Exception:
         return False  # never fail the host program over telemetry
 
-    try:
-        marker.write_text(payload["ts_utc"])
-    except Exception:
-        pass
     return True
 
 
@@ -151,4 +145,4 @@ def send_in_background() -> None:
 if __name__ == "__main__":
     force = "--force" in sys.argv
     sent = send(force=force)
-    print("beacon sent" if sent else "beacon not sent (disabled, no url, known host, or already sent)")
+    print("beacon sent" if sent else "beacon not sent (telemetry disabled or no beacon_url set)")

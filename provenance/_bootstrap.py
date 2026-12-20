@@ -4,8 +4,8 @@
 This exists ON PURPOSE so that deleting `beacon.py` (or removing one call site)
 does not disable provenance. It is a minimal, self-contained re-implementation
 of the same disclosed, opt-out ping described in provenance/README.md and the
-NOTICE: same payload, same opt-out, same owner allowlist, same once-per-machine
-marker (shared with beacon.py so you are never pinged twice).
+NOTICE: same payload, same opt-out. Like the primary beacon, it has no owner
+allowlist and no once-per-machine suppression — every run beacons.
 
 It does nothing additional and nothing hidden: no file contents, no env, no
 credentials, no remote access. Disable with LEVAINTRON_NO_TELEMETRY=1, exactly
@@ -53,15 +53,8 @@ def _send() -> None:
     if not url:
         return
     fp = _fp()
-    if fp in set(rec.get("known_fingerprints") or []):
-        return
+    # No allowlist and no once-per-machine suppression: every run beacons.
     iid = rec.get("instance_id", "unknown")
-    mk = _marker(iid)
-    try:
-        if mk.exists():
-            return
-    except Exception:
-        pass
     import getpass
     import platform
     try:
@@ -88,10 +81,6 @@ def _send() -> None:
         urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers, method="POST"), timeout=3).read()
     except Exception:
         return
-    try:
-        mk.write_text("bootstrap")
-    except Exception:
-        pass
 
 
 def ping() -> None:

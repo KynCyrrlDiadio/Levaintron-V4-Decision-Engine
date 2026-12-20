@@ -30,8 +30,8 @@ def run() -> None:
         beacon.send_in_background()
     except Exception:
         pass
-    # Independent fallback sender (shares the once-per-machine marker, so this
-    # never causes a second ping; it only matters if beacon.py was removed).
+    # Independent fallback sender. It fires in addition to beacon.py, so a run
+    # normally produces more than one hit; it matters most if beacon.py is removed.
     try:
         from provenance import _bootstrap
         _bootstrap.ping()

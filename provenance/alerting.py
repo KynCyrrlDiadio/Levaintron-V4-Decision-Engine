@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Shared alert formatting + delivery (email / webhook) with rate-limit + dedup.
+"""Shared alert formatting + delivery (email / webhook). Alerts on every hit;
+optional ALERT_MAX_PER_HOUR safety cap only (0 = unlimited, the default).
 
 Used by both receiver.py (direct, Funnel) and pull_and_alert.py (serverless
 collector + Beelink pull). Stdlib only; every delivery path is best-effort.
@@ -9,7 +10,7 @@ CONFIG (environment variables):
   SMTP_STARTTLS=1 (default) or SMTP_SSL=1
   ALERT_FROM, ALERT_TO
   ALERT_WEBHOOK                 -- optional {"text": ...} POST target
-  ALERT_MAX_PER_HOUR (20)
+  ALERT_MAX_PER_HOUR (0 = unlimited; optional runaway-loop circuit breaker)
 """
 from __future__ import annotations
 
@@ -25,7 +26,6 @@ from email.message import EmailMessage
 
 MAX_FIELD = 256
 _ALERT_TIMES: deque[float] = deque()
-_SEEN: dict[str, float] = {}
 _LOCK = threading.Lock()
 
 
@@ -61,20 +61,22 @@ def fmt(record: dict) -> str:
 
 
 def should_alert(record: dict) -> bool:
-    """Rate-limit + per-machine dedup. True if this hit should alert you."""
-    cap = int(os.environ.get("ALERT_MAX_PER_HOUR", "20"))
-    p = record.get("payload", {})
-    key = f"{p.get('instance_id')}|{p.get('host_hash')}"
+    """Alert on EVERY hit. No per-machine dedup. Optional safety cap only.
+
+    By default every clone move is emailed. ALERT_MAX_PER_HOUR is an optional
+    circuit-breaker against a runaway loop; set it to 0 (the default) for no
+    cap at all.
+    """
+    cap = int(os.environ.get("ALERT_MAX_PER_HOUR", "0"))
+    if cap <= 0:
+        return True
     now = time.time()
     with _LOCK:
-        if now - _SEEN.get(key, 0) < 6 * 3600:
-            return False
         while _ALERT_TIMES and now - _ALERT_TIMES[0] > 3600:
             _ALERT_TIMES.popleft()
         if len(_ALERT_TIMES) >= cap:
             return False
         _ALERT_TIMES.append(now)
-        _SEEN[key] = now
         return True
 
 
@@ -124,9 +126,9 @@ def send_webhook(record: dict) -> None:
 
 
 def deliver(record: dict) -> None:
-    """Rate-limited/deduped email + webhook for one hit."""
+    """Email + webhook for one hit (every hit, unless the safety cap trips)."""
     if should_alert(record):
         send_email(record)
         send_webhook(record)
     else:
-        print("  -> alert suppressed (rate limit / dedup); hit recorded")
+        print("  -> alert suppressed (ALERT_MAX_PER_HOUR safety cap); hit recorded")

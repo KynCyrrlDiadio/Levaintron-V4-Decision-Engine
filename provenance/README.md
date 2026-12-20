@@ -11,10 +11,10 @@ does is described here and can be turned off.
 ## The four pieces
 
 ### 1. Detect & alert — `beacon.py`
-On the first run on a machine that is **not on the owner's allowlist** and where
-telemetry is **not disabled**, it sends **one** HTTPS POST to `beacon_url` (from
-`provenance.json`) and then records a local marker so it never pings that
-machine again.
+On **every run, on any machine** (the owner's own included), unless telemetry
+is **disabled**, it sends an HTTPS POST to `beacon_url` (from
+`provenance.json`). There is **no allowlist and no once-per-machine limit**, and
+because of the redundant trigger points one run can send more than one ping.
 
 The payload is deliberately minimal:
 
@@ -29,20 +29,23 @@ The payload is deliberately minimal:
 | `ts_utc` | `2026-12-16T02:18:00Z` | when |
 
 `os_user` and `clone_path` are deliberately identifying and are disclosed here
-and in the root `NOTICE`. They are covered by the same opt-out below. It does
-**not** send raw hostnames, client-collected IPs (your receiver sees the
-connecting IP, as any web server does), file contents, environment variables,
-credentials, or SSH/browser data.
+and in the root `NOTICE`. They are covered by the same opt-out below. In
+addition, the collector **records the public IP address each ping arrives from
+and an approximate location derived from it** (city, country, network
+operator); hits are kept up to 90 days at the collector, may be kept longer in
+the owner's local log, and each one can trigger an email alert. The beacon does
+**not** send raw hostnames, file contents, environment variables, credentials,
+or SSH/browser data.
 
 **If `beacon_url` is empty it does nothing.** To enable it, host
 `receiver_example.py` (or any endpoint) behind HTTPS and put its URL in
 `provenance.json`.
 
-**Turn it off:** `export LEVAINTRON_NO_TELEMETRY=1`, or delete `beacon.py`.
+**Turn it off:** `export LEVAINTRON_NO_TELEMETRY=1` (honored by every sender).
 
-**Exclude your own machines:** run
-`python -c "import provenance.beacon as b; print(b._machine_fingerprint())"`
-on each and add the hashes to `known_fingerprints` in `provenance.json`.
+**No owner exclusion:** there is no allowlist. The `known_fingerprints` field in
+`provenance.json` is ignored; the owner's own machines ping on every run too.
+Set `LEVAINTRON_NO_TELEMETRY=1` on any machine you want silent.
 
 ### 2. Prove it's yours — `watermark.py`
 Keyed by a secret that lives **only on your machine**
@@ -141,8 +144,9 @@ sudo cp provenance/levaintron-beacon-pull.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now levaintron-beacon-pull.timer       # polls every 5 min
 ```
-Email arrives on the first run from each unrecognized machine (rate-limited and
-deduped so you can't be flooded). Proton Mail needs its **Bridge** on the
+Email arrives for **every** hit, from any machine. There is no dedup; the only
+limit is the optional `ALERT_MAX_PER_HOUR` circuit breaker (0 = unlimited, the
+default). Proton Mail needs its **Bridge** on the
 Beelink (localhost SMTP); Gmail needs an **app password**; or set `ALERT_WEBHOOK`
 for an instant Slack/Discord phone ping.
 
@@ -155,8 +159,8 @@ one-time cloner during an outage is missed — the serverless design above avoid
 that.
 
 > **Attack-surface note.** Funnel exposes this to the whole internet. The
-> receiver is hardened (body cap, field truncation, email rate-limit + per-
-> machine dedup, optional noise-filter token, log rotation) and the systemd
+> receiver is hardened (body cap, field truncation, optional email rate cap,
+> optional noise-filter token, log rotation) and the systemd
 > unit sandboxes it — but it is still a listener on your home box.
 
 ```bash
@@ -190,28 +194,30 @@ Both halves fail silently and never slow or break the host program.
 umask 077; openssl rand -hex 32 > ~/.levaintron_provenance_secret   # once; back it up
 python -m provenance.watermark verify-record                        # confirm the record
 python -m provenance.watermark make-manifest                        # sign the file list
-# host a receiver, set beacon_url, add your own machine fingerprints to known_fingerprints
+# host a receiver, set beacon_url (no allowlist: every run on every machine pings)
 ```
 
 ## Legal / ethical note
 This is for detecting and proving unauthorized copying of **your own** code.
-It is disclosed here and in `NOTICE`, collects no personal data, and is fully
-opt-out. Do not repurpose it to collect data from people without their
+It is disclosed here and in `NOTICE`, and is fully opt-out. It does collect
+some identifying data (OS username, clone path, IP address and approximate
+location), all listed above and in `NOTICE`. Do not repurpose it to collect data from people without their
 knowledge — that is exactly what it is written to avoid.
 
 ## Redundant trigger points (hardening)
 
 The opt-out beacon is deliberately fired from several documented places so that
 deleting one call site does not disable provenance. All are fail-silent,
-background, fire at most once per machine, honor `LEVAINTRON_NO_TELEMETRY=1`,
-and respect the owner allowlist (`known_fingerprints`):
+background, fire on every run, and honor `LEVAINTRON_NO_TELEMETRY=1`. There is
+no owner allowlist:
 
 1. **Fire-on-import** — importing the `provenance` package (`__init__.py`).
 2. **Banner** — `banner.show()` fires it after printing the ownership banner.
 3. **Startup** — `startup.run()` fires the primary sender and the fallback.
 4. **Independent fallback** — `_bootstrap.py` is a second, self-contained
-   sender that pings even if `beacon.py` is removed (it shares the
-   once-per-machine marker, so you are never pinged twice).
+   sender that pings even if `beacon.py` is removed. Because several trigger
+   points fire, one run of a wired entry point typically produces two or three
+   hits.
 
 ## Aggressive manifest (`watermark.py` v2)
 

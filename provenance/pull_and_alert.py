@@ -4,7 +4,7 @@ Beelink. Your home box makes only OUTBOUND requests; it never listens on the
 internet.
 
 Flow: GET <COLLECTOR_URL>/pull?since=<cursor> with a bearer token -> for each
-new hit, append to beacon_hits.log and email/webhook (rate-limited + deduped
+new hit, append to beacon_hits.log and email/webhook (every hit; optional cap
 via alerting.py) -> advance the local cursor.
 
 CONFIG (environment variables; plus the SMTP/webhook vars in alerting.py):
