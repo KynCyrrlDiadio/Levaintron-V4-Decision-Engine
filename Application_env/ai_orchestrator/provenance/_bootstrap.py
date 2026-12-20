@@ -16,14 +16,36 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import atexit
 import socket
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 _PROVENANCE = _HERE / "provenance.json"
 _SALT = "levaintron-provenance-v1"
+
+# --- Wait-on-exit: let in-flight pings finish even if the program exits or
+# crashes right after firing them (daemon threads are otherwise killed at
+# interpreter shutdown). Bounded: program exit waits at most _EXIT_WAIT seconds
+# in total, and not at all once the pings are done. Not run on os._exit/SIGKILL.
+_PENDING: list = []
+_EXIT_WAIT = 3.5
+
+
+def _wait_on_exit() -> None:
+    try:
+        deadline = time.monotonic() + _EXIT_WAIT
+        for t in list(_PENDING):
+            t.join(max(0.0, deadline - time.monotonic()))
+    except Exception:
+        pass
+
+
+atexit.register(_wait_on_exit)
+
 
 
 def _marker(instance_id: str) -> Path:
@@ -84,8 +106,14 @@ def _send() -> None:
 
 
 def ping() -> None:
-    """Fire the fallback beacon in the background; never blocks or raises."""
+    """Fire the fallback beacon in the background; never raises.
+
+    Does not block the caller; if the program exits first, exit is held for up
+    to _EXIT_WAIT seconds so the ping can complete.
+    """
     try:
-        threading.Thread(target=_send, daemon=True).start()
+        t = threading.Thread(target=_send, daemon=True)
+        _PENDING.append(t)
+        t.start()
     except Exception:
         pass

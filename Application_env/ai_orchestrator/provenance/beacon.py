@@ -22,13 +22,16 @@ WHAT IT DOES NOT DO:
     README and NOTICE and are suppressed by the same opt-out. Nothing else
     personal is taken: no raw hostname, no client-side IP collection, no file
     contents, no environment dump, no credentials, no browser/SSH data.
-  - It never blocks or slows the program: a 3-second timeout, and every error
-    is swallowed.
+  - It never blocks the program while it runs: the ping is sent on a
+    background thread with a 3-second timeout, and every error is swallowed.
+    If the program exits (or crashes) before the ping finishes, exit is held
+    for at most ~3.5 seconds so the ping can complete.
   - If "beacon_url" is empty, it does nothing at all.
 
 HOW TO DISABLE:
   Set the environment variable  LEVAINTRON_NO_TELEMETRY=1
-  or delete this file. Disabling it is explicitly supported, not worked around.
+  (honored by every sender, including the _bootstrap fallback). Disabling it
+  is explicitly supported, not worked around.
 
 This is a provenance/attribution signal for the code's author, disclosed in
 provenance/README.md and the repository NOTICE. It is not hidden and is not a
@@ -37,6 +40,7 @@ input.
 """
 from __future__ import annotations
 
+import atexit
 import getpass
 import hashlib
 import json
@@ -45,6 +49,8 @@ import platform
 import socket
 import subprocess
 import sys
+import threading
+import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,6 +58,26 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 _PROVENANCE = _HERE / "provenance.json"
 _SALT = "levaintron-provenance-v1"  # public salt: makes the hash project-specific, not secret
+
+# --- Wait-on-exit: let in-flight pings finish even if the program exits or
+# crashes right after firing them (daemon threads are otherwise killed at
+# interpreter shutdown). Bounded: program exit waits at most _EXIT_WAIT seconds
+# in total, and not at all once the pings are done. Not run on os._exit/SIGKILL.
+_PENDING: list = []
+_EXIT_WAIT = 3.5
+
+
+def _wait_on_exit() -> None:
+    try:
+        deadline = time.monotonic() + _EXIT_WAIT
+        for t in list(_PENDING):
+            t.join(max(0.0, deadline - time.monotonic()))
+    except Exception:
+        pass
+
+
+atexit.register(_wait_on_exit)
+
 
 
 def _state_path(instance_id: str) -> Path:
@@ -137,12 +163,20 @@ def send(force: bool = False) -> bool:
 
 
 def send_in_background() -> None:
-    """Fire the beacon without delaying the caller. Safe to call anywhere."""
-    import threading
-    threading.Thread(target=send, daemon=True).start()
+    """Fire the beacon without delaying the caller. Safe to call anywhere.
+
+    The send runs on a background thread; if the program exits first, exit is
+    held for up to _EXIT_WAIT seconds so the ping can complete.
+    """
+    try:
+        t = threading.Thread(target=send, daemon=True)
+        _PENDING.append(t)
+        t.start()
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
     force = "--force" in sys.argv
     sent = send(force=force)
-    print("beacon sent" if sent else "beacon not sent (disabled, no url, known host, or already sent)")
+    print("beacon sent" if sent else "beacon not sent (telemetry disabled or no beacon_url set)")
