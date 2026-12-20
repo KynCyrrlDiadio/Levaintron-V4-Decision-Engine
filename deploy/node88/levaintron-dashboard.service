@@ -1,0 +1,17 @@
+# node88 user unit (systemctl --user). Installed by deploy/node88/install.sh.
+[Unit]
+Description=Levaintron Dashboard (node88, demo DB, port 5001)
+After=network-online.target levaintron-mockhub.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Levaintron_V1/dashboard
+EnvironmentFile=%h/.config/levaintron/env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node dist/index.cjs
+Restart=always
+RestartSec=5
+SyslogIdentifier=levaintron-dashboard
+
+[Install]
+WantedBy=default.target

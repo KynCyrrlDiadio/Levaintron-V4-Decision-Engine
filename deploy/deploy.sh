@@ -16,6 +16,15 @@ echo "  Dashboard:    $DASHBOARD_DIR"
 echo "  Pipeline:     $PIPELINE_DIR"
 echo ""
 
+# This script installs SYSTEM units that run as user "demo" from
+# /home/demo/Levaintron-V4-Decision-Engine (the levaintron VM layout), with the
+# pipeline in LIVE mode. On node88 use deploy/node88/install.sh instead.
+if ! id demo >/dev/null 2>&1; then
+    echo "ERROR: no 'demo' user on this machine — deploy.sh targets the levaintron VM."
+    echo "  On node88 use: deploy/node88/install.sh (user units, dry-run pipeline)."
+    exit 1
+fi
+
 if [ ! -f "$DASHBOARD_DIR/package.json" ]; then
     echo "ERROR: Dashboard not found at $DASHBOARD_DIR"
     echo "  Expected: $DASHBOARD_DIR/package.json"

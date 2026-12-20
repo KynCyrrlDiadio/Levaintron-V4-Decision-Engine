@@ -1,0 +1,21 @@
+# node88 user unit: pipeline daemon in DRY-RUN mode against the mock hub.
+# --mode dry_run is hard-coded here on purpose: the daemon defaults to LIVE when
+# no mode is given, so this must not depend on an env var being present.
+[Unit]
+Description=Levaintron pipeline daemon (node88, DRY RUN)
+After=network-online.target levaintron-mockhub.service levaintron-dashboard.service
+Wants=levaintron-mockhub.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Levaintron_V1
+EnvironmentFile=%h/.config/levaintron/env
+Environment=PYTHONUNBUFFERED=1
+Environment=PIPELINE_MODE=dry_run
+ExecStart=%h/Levaintron_V1/levaintron/bin/python -m tests.pipeline_daemon --mode dry_run
+Restart=always
+RestartSec=30
+SyslogIdentifier=levaintron-pipeline
+
+[Install]
+WantedBy=default.target

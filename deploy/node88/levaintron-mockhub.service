@@ -1,0 +1,16 @@
+# node88 user unit: the local, fictional ordering hub the dry-run pipeline drives.
+[Unit]
+Description=Levaintron mock ordering hub (127.0.0.1:8099)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Levaintron_V1
+EnvironmentFile=%h/.config/levaintron/env
+ExecStart=%h/Levaintron_V1/levaintron/bin/python demo/mock-ordering-hub/serve.py --port 8099
+Restart=always
+RestartSec=5
+SyslogIdentifier=levaintron-mockhub
+
+[Install]
+WantedBy=default.target
