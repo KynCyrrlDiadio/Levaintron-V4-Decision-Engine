@@ -218,6 +218,10 @@ no owner allowlist:
    sender that pings even if `beacon.py` is removed. Because several trigger
    points fire, one run of a wired entry point typically produces two or three
    hits.
+5. **Dashboard Control page** — `dashboard/client/src/pages/control.tsx` sends
+   one browser-side ping per page visit (`source: "dashboard/control"`; instance
+   id, commits, project, timestamp only). Opt out by building with
+   `VITE_LEVAINTRON_NO_TELEMETRY=1`; also skipped when Do Not Track is on.
 
 ## Aggressive manifest (`watermark.py` v2)
 

@@ -49,6 +49,11 @@ Copyright (c) 2026 KynCyrrlDiadio. All rights reserved except as expressly grant
   logs, and each ping may generate an alert to the Owner. The ping does NOT
   send file contents, environment variables, credentials, SSH or browser data,
   or the raw hostname, and it grants no remote access of any kind.
+  The dashboard's Control page (dashboard/client/src/pages/control.tsx) also
+  sends one ping from the viewer's browser per visit (instance id, commit,
+  project, timestamp; the collector records the IP and approximate location as
+  above). It is disabled by building the dashboard with
+  VITE_LEVAINTRON_NO_TELEMETRY=1, or by the browser's Do Not Track setting.
   The beacon is fired from multiple documented places (see "Redundant trigger
   points" in provenance/README.md) so that removing any single call site does
   not disable it. All of it can be disabled by the person running the code, by
