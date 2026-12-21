@@ -1,5 +1,5 @@
 [Unit]
-Description=Poll the Levaintron provenance collector for new clone hits
+Description=Poll the Levaintron collector for new events
 
 [Timer]
 OnBootSec=2min

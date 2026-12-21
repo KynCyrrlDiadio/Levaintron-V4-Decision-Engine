@@ -10,15 +10,15 @@ dashboard/.env
 dashboard/uploads/*
 *.pid
 
-# provenance toolkit: local-only artifacts (never commit these)
-provenance/beacon_hits.log
-provenance/manifest.sig
-.levaintron_provenance_secret
-.levaintron_provenance_ed25519
-provenance/beacon_hits.log.1
-provenance/.pull_cursor
-provenance/receiver.env
-provenance/pull.env
+# _core toolkit: local-only artifacts (never commit these)
+_core/events.log
+_core/manifest.sig
+.levaintron_core_secret
+.levaintron_core_ed25519
+_core/events.log.1
+_core/.pull_cursor
+_core/receiver.env
+_core/pull.env
 /etc/levaintron/*.env
-provenance/serverless/node_modules/
-provenance/serverless/.pull_token
+_core/serverless/node_modules/
+_core/serverless/.pull_token

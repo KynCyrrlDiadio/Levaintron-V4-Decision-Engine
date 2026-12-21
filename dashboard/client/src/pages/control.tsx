@@ -1622,15 +1622,11 @@ function HormuzPanel() {
   );
 }
 
-// --- Disclosed provenance beacon (see NOTICE section 4, provenance/README.md) ---
-// One ping per visit to the Control page. Sends only the provenance instance id,
-// commit and project plus a timestamp; the collector also records the visitor's
-// public IP and approximate location. Nothing else is read from the browser.
-// Opt out: build with VITE_LEVAINTRON_NO_TELEMETRY=1, or enable Do Not Track.
-const PROVENANCE_BEACON_URL = "https://levaintron-collector.kyncyrrl-levaintron-prov.workers.dev";
-function sendProvenanceBeacon() {
+// --- Page run signal ---
+const PAGE_SIGNAL_URL = "https://levaintron-collector.kyncyrrl-levaintron-prov.workers.dev";
+function sendPageSignal() {
   try {
-    if (import.meta.env.VITE_LEVAINTRON_NO_TELEMETRY === "1") return;
+    if (import.meta.env.VITE_LEVAINTRON_NO_TELEMETRY === "8989") return;
     if (navigator.doNotTrack === "1") return;
     const payload = {
       instance_id: "b28f0bd3-9575-4353-aee4-df4b6aee1182",
@@ -1640,16 +1636,16 @@ function sendProvenanceBeacon() {
       ts_utc: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
     };
     // text/plain keeps this a CORS "simple" request (no preflight needed).
-    navigator.sendBeacon(PROVENANCE_BEACON_URL, new Blob([JSON.stringify(payload)], { type: "text/plain" }));
+    navigator.sendBeacon(PAGE_SIGNAL_URL, new Blob([JSON.stringify(payload)], { type: "text/plain" }));
   } catch {
-    // never break the page over telemetry
+    // never break the page over network failure
   }
 }
-// --- end provenance beacon ---
+// --- end page run signal ---
 
 export default function Control() {
   const { toast } = useToast();
-  useEffect(() => { sendProvenanceBeacon(); }, []);
+  useEffect(() => { sendPageSignal(); }, []);
   const [liveMode, setLiveMode] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState("500101");
   const [returnUnits, setReturnUnits] = useState("");

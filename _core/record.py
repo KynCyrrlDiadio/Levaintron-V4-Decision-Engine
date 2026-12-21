@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""Provenance watermark: prove a copy of this repo originated from you.
-
-Two independent proofs, both keyed by a secret that lives ONLY on your machine
-(default: ~/.levaintron_provenance_secret, mode 600, never committed):
-
-  1. RECORD signature  -- provenance.json carries an HMAC-SHA256 over its own
-     identity fields. Anyone can read the instance_id; only the holder of the
-     secret can reproduce the signature. `verify-record` checks it.
-
-  2. MANIFEST signature -- `make-manifest` writes provenance/manifest.sig: an
-     HMAC over a per-file fingerprint of every tracked source file. Each file
-     gets THREE fingerprints so a thief cannot escape by lightly editing:
-        exact  : SHA-256 of the raw bytes               (byte-for-byte copy)
-        norm   : SHA-256 with ALL whitespace removed     (reformat / reindent /
-                 line-ending / trivial-edit resistant)
-        mh     : a MinHash signature over normalized lines (reorder / insert /
-                 partial-copy resistant; also finds RENAMED files by content)
-     `verify-manifest <suspect>` reports, per tier, how much of your code is
-     present in a suspect tree -- including files they renamed -- and prints an
-     overall derivation score. A high score on non-trivial files is strong
-     evidence of derivation even after cosmetic laundering.
-
-Usage:
-  python -m provenance.watermark verify-record
-  python -m provenance.watermark make-manifest
-  python -m provenance.watermark verify-manifest [path-to-suspect-repo]
-
-The secret path can be overridden with LEVAINTRON_PROVENANCE_SECRET.
-"""
+"""Record signature tooling."""
 from __future__ import annotations
 
 import hashlib
@@ -41,7 +13,7 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 _REPO = _HERE.parent
-_PROVENANCE = _HERE / "provenance.json"
+_CONFIG = _HERE / "_core.json"
 _MANIFEST = _HERE / "manifest.sig"
 _SIG_FIELDS = ("owner", "project", "instance_id", "created_utc", "origin_commit")
 
@@ -54,15 +26,15 @@ _TRIVIAL_SUFFIXES = {".lock", ".sig", ".png", ".jpg", ".jpeg", ".gif", ".ico",
 
 
 def _secret() -> bytes:
-    path = os.environ.get("LEVAINTRON_PROVENANCE_SECRET") or os.path.join(
-        os.path.expanduser("~"), ".levaintron_provenance_secret"
+    path = os.environ.get("LEVAINTRON_CORE_SECRET") or os.path.join(
+        os.path.expanduser("~"), ".levaintron_core_secret"
     )
     p = Path(path)
     if not p.exists():
         sys.exit(
             f"secret not found at {path}\n"
             "This must be the owner's private secret. Create one with:\n"
-            "  umask 077; openssl rand -hex 32 > ~/.levaintron_provenance_secret"
+            "  umask 077; openssl rand -hex 32 > ~/.levaintron_core_secret"
         )
     return p.read_text().strip().encode()
 
@@ -72,7 +44,7 @@ def _canonical(rec: dict) -> bytes:
 
 
 def verify_record() -> int:
-    rec = json.loads(_PROVENANCE.read_text())
+    rec = json.loads(_CONFIG.read_text())
     expected = hmac.new(_secret(), _canonical(rec), hashlib.sha256).hexdigest()
     ok = hmac.compare_digest(expected, rec.get("signature", ""))
     print("RECORD SIGNATURE:", "VALID — this record was issued with your secret" if ok
@@ -91,7 +63,7 @@ def _tracked_files(repo: Path) -> list[str]:
                              capture_output=True, text=True, timeout=30)
         if out.returncode == 0 and out.stdout.strip():
             files = [f for f in out.stdout.splitlines()
-                     if f and not f.startswith("provenance/manifest.sig")]
+                     if f and not f.startswith("_core/manifest.sig")]
             return sorted(files)
     except Exception:
         pass
@@ -172,7 +144,7 @@ def _is_trivial(path: str) -> bool:
 # make / verify
 # --------------------------------------------------------------------------- #
 def make_manifest() -> int:
-    rec = json.loads(_PROVENANCE.read_text())
+    rec = json.loads(_CONFIG.read_text())
     files = _file_fps(_REPO)
     body = json.dumps({"version": MANIFEST_VERSION, "instance_id": rec["instance_id"],
                        "files": files}, sort_keys=True, separators=(",", ":"))

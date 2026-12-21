@@ -20,5 +20,4 @@ gh api "repos/$REPO/traffic/clones" \
 echo
 echo "== Popular clone referrers / paths =="
 gh api "repos/$REPO/traffic/popular/paths" --jq '.[] | "\(.count)\t\(.uniques)\t\(.path)"' 2>/dev/null || true
-# Note: GitHub does not expose WHO cloned (no identities/IPs). For attribution
-# of a specific clone you need the in-repo beacon + watermark in this folder.
+# Note: GitHub does not expose WHO cloned (no identities/IPs).

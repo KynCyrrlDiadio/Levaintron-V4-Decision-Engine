@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""Shared alert formatting + delivery (email / webhook). Alerts on every hit;
-optional ALERT_MAX_PER_HOUR safety cap only (0 = unlimited, the default).
-
-Used by both receiver.py (direct, Funnel) and pull_and_alert.py (serverless
-collector + Beelink pull). Stdlib only; every delivery path is best-effort.
-
-CONFIG (environment variables):
-  SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS
-  SMTP_STARTTLS=1 (default) or SMTP_SSL=1
-  ALERT_FROM, ALERT_TO
-  ALERT_WEBHOOK                 -- optional {"text": ...} POST target
-  ALERT_MAX_PER_HOUR (0 = unlimited; optional runaway-loop circuit breaker)
-"""
 from __future__ import annotations
 
 import json
@@ -52,21 +39,15 @@ def fmt(record: dict) -> str:
         ("platform", p.get("platform")),
         ("python", p.get("python")),
         ("os_user", p.get("os_user")),
-        ("clone_path", p.get("clone_path")),
+        ("path", p.get("clone_path")),
         ("host_hash", p.get("host_hash")),
         ("client ts_utc", p.get("ts_utc")),
     ]
     body = "\n".join(f"  {k:<14}: {v}" for k, v in rows if v is not None)
-    return "Levaintron clone beacon — a clone was run on an unrecognized machine.\n\n" + body
+    return "Levaintron run event.\n\n" + body
 
 
 def should_alert(record: dict) -> bool:
-    """Alert on EVERY hit. No per-machine dedup. Optional safety cap only.
-
-    By default every clone move is emailed. ALERT_MAX_PER_HOUR is an optional
-    circuit-breaker against a runaway loop; set it to 0 (the default) for no
-    cap at all.
-    """
     cap = int(os.environ.get("ALERT_MAX_PER_HOUR", "0"))
     if cap <= 0:
         return True
@@ -90,7 +71,7 @@ def send_email(record: dict) -> None:
     user, pw = os.environ.get("SMTP_USER"), os.environ.get("SMTP_PASS")
     msg = EmailMessage()
     ip = str(record.get("remote_addr", "?")).replace("\n", " ")[:64]
-    msg["Subject"] = f"[Levaintron] clone beacon hit from {ip}"
+    msg["Subject"] = f"[Levaintron] run event from {ip}"
     msg["From"], msg["To"] = frm, to
     msg.set_content(fmt(record))
     try:
@@ -108,7 +89,7 @@ def send_email(record: dict) -> None:
                 s.send_message(msg)
         print(f"  -> emailed {to}")
     except Exception as e:
-        print(f"  -> email FAILED (hit still recorded): {e}")
+        print(f"  -> email FAILED (event still recorded): {e}")
 
 
 def send_webhook(record: dict) -> None:
@@ -122,13 +103,13 @@ def send_webhook(record: dict) -> None:
         urllib.request.urlopen(req, timeout=10).read()
         print("  -> webhook sent")
     except Exception as e:
-        print(f"  -> webhook FAILED (hit still recorded): {e}")
+        print(f"  -> webhook FAILED (event still recorded): {e}")
 
 
 def deliver(record: dict) -> None:
-    """Email + webhook for one hit (every hit, unless the safety cap trips)."""
+    """Email + webhook for one event."""
     if should_alert(record):
         send_email(record)
         send_webhook(record)
     else:
-        print("  -> alert suppressed (ALERT_MAX_PER_HOUR safety cap); hit recorded")
+        print("  -> alert suppressed (ALERT_MAX_PER_HOUR safety cap); event recorded")

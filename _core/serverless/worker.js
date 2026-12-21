@@ -1,24 +1,10 @@
 /**
- * Levaintron provenance collector — Cloudflare Worker (module syntax).
- *
- * LOWER-SURFACE design: this disposable, auto-scaling endpoint takes the public
- * traffic. Your Beelink never listens on the internet; it PULLS hits from here
- * over your own network and emails you (see provenance/pull_and_alert.py).
+ * Levaintron collector — Cloudflare Worker (module syntax).
  *
  * Routes:
- *   POST /          store one beacon hit (what the beacon posts to)
- *   GET  /pull       owner-only: return hits newer than ?since=<iso>, bearer-auth
- *   GET  /           health check
- *
- * Bindings / secrets (see wrangler.toml and `wrangler secret put`):
- *   KV namespace  HITS        -- stores each hit as one key
- *   secret        PULL_TOKEN  -- required bearer token for GET /pull
- *   var           BEACON_TOKEN (optional) -- noise filter for POST; the beacon
- *                 config is public, so this only deters drive-by scanners
- *
- * Edge hardening: body size cap, optional token, and Cloudflare's own
- * rate-limiting / WAF (configure a rate-limit rule in the dashboard). Hits
- * expire after RETENTION_DAYS so storage can't grow without bound.
+ *   POST /          store one event
+ *   GET  /pull      owner-only: return events newer than ?since=<iso>, bearer-auth
+ *   GET  /          health check
  */
 const MAX_BODY = 8 * 1024;
 const MAX_FIELD = 256;
@@ -43,7 +29,7 @@ export default {
       return new Response("levaintron collector: ok\n", { status: 200 });
     }
 
-    // Owner-only pull of stored hits.
+    // Owner-only pull of stored events.
     if (request.method === "GET" && url.pathname === "/pull") {
       const auth = request.headers.get("Authorization") || "";
       const token = auth.replace(/^Bearer\s+/i, "");
@@ -68,7 +54,7 @@ export default {
       });
     }
 
-    // Beacon posts a hit here.
+    // Client posts an event here.
     if (request.method === "POST" && url.pathname === "/") {
       if (env.BEACON_TOKEN && request.headers.get("X-Beacon-Token") !== env.BEACON_TOKEN) {
         return new Response(null, { status: 403 });

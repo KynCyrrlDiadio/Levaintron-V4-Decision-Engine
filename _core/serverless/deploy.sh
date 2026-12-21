@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# One-shot deploy of the Levaintron provenance collector to Cloudflare Workers.
+# One-shot deploy of the Levaintron collector to Cloudflare Workers.
 #
 # You only have to do the interactive login once; this script does the rest
 # (KV namespace, PULL_TOKEN secret, deploy) non-interactively and prints the
 # collector URL to paste back.
 #
-#   cd provenance/serverless
+#   cd _core/serverless
 #   ./node_modules/.bin/wrangler login      # interactive, opens a browser; once
 #   ./deploy.sh
 #

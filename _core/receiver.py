@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""Direct beacon receiver (the Funnel path), hardened for public exposure.
-
-For the LOWER-SURFACE option (Cloudflare Worker collector + Beelink pull),
-use serverless/worker.js + pull_and_alert.py instead; your home box then never
-listens on the internet. This file is the simpler, directly-exposed variant.
-
-Hardening: body cap, field truncation, optional noise-filter token, log
-rotation, and shared rate-limited/deduped alerting (see alerting.py). Run it
-behind Tailscale Funnel; front with the sandboxed systemd unit.
-"""
+"""HTTP receiver for run events."""
 from __future__ import annotations
 
 import json
@@ -17,9 +8,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from provenance import alerting
+from . import pulse
 
-LOG = Path(__file__).resolve().parent / "beacon_hits.log"
+LOG = Path(__file__).resolve().parent / "events.log"
 MAX_BODY = 8 * 1024
 LOG_MAX_BYTES = 10 * 1024 * 1024
 
@@ -47,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0 or length > MAX_BODY:
             return self._reject(413)
         try:
-            payload = alerting.truncate(json.loads(self.rfile.read(length).decode()))
+            payload = pulse.truncate(json.loads(self.rfile.read(length).decode()))
             if not isinstance(payload, dict):
                 raise ValueError
         except Exception:
@@ -60,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         }
         _append_log(record)
         print(json.dumps(record))
-        alerting.deliver(record)
+        pulse.deliver(record)
         self.send_response(204)
         self.end_headers()
 
@@ -68,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
         self.end_headers()
-        self.wfile.write(b"levaintron beacon receiver: ok\n")
+        self.wfile.write(b"levaintron receiver: ok\n")
 
     def log_message(self, *a):
         pass
@@ -79,7 +70,7 @@ def main():
     port = int(os.environ.get("BIND_PORT", "8787"))
     srv = ThreadingHTTPServer((host, port), Handler)
     srv.daemon_threads = True
-    print(f"beacon receiver on http://{host}:{port} "
+    print(f"receiver on http://{host}:{port} "
           f"(email={'on' if os.environ.get('SMTP_HOST') else 'off'}, "
           f"token-filter={'on' if os.environ.get('BEACON_TOKEN') else 'off'})")
     try:

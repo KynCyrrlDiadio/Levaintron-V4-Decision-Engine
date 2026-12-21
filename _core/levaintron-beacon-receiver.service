@@ -1,21 +1,21 @@
-# Beacon receiver, hardened for an internet-exposed (Funnel) endpoint.
+# Receiver, hardened for an internet-exposed (Funnel) endpoint.
 # Install on the Beelink:
-#   sudo cp provenance/levaintron-beacon-receiver.service /etc/systemd/system/
-#   sudo cp provenance/receiver.env.example /etc/levaintron/receiver.env  # then edit, chmod 600
+#   sudo cp _core/levaintron-beacon-receiver.service /etc/systemd/system/
+#   sudo cp _core/receiver.env.example /etc/levaintron/receiver.env  # then edit, chmod 600
 #   sudo systemctl daemon-reload && sudo systemctl enable --now levaintron-beacon-receiver
-# Adjust User= and the two paths to match where you cloned the repo.
+# Adjust User= and the two paths to match where you installed the repo.
 
 [Unit]
-Description=Levaintron provenance beacon receiver
+Description=Levaintron receiver
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=demo
-WorkingDirectory=/home/demo/Levaintron-V4-Decision-Engine
+WorkingDirectory=/home/demo/Levaintron_Qwen_tests
 EnvironmentFile=/etc/levaintron/receiver.env
-ExecStart=/usr/bin/python3 -m provenance.receiver
+ExecStart=/usr/bin/python3 -m _core.receiver
 Restart=on-failure
 RestartSec=3
 
@@ -25,8 +25,8 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=read-only
-# the only path it must write is the hit log inside the repo:
-ReadWritePaths=/home/demo/Levaintron-V4-Decision-Engine/provenance
+# the only path it must write is the event log inside the repo:
+ReadWritePaths=/home/demo/Levaintron_Qwen_tests/_core
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

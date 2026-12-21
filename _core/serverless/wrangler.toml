@@ -1,11 +1,11 @@
-# Cloudflare Worker config for the provenance collector.
+# Cloudflare Worker config for the collector.
 # Deploy:
 #   npm i -g wrangler && wrangler login
 #   wrangler kv namespace create HITS      # copy the returned id below
 #   wrangler secret put PULL_TOKEN          # paste a long random string
 #   # optional: wrangler secret put BEACON_TOKEN
 #   wrangler deploy
-# Then set provenance.json "beacon_url" to the deployed https://...workers.dev/ URL
+# Then set _core.json "beacon_url" to the deployed https://...workers.dev/ URL
 # (or your custom domain), and put the SAME PULL_TOKEN in the Beelink puller env.
 
 name = "levaintron-collector"

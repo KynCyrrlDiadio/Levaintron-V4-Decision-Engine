@@ -1,25 +1,5 @@
 #!/usr/bin/env python3
-"""Asymmetric (Ed25519) provenance signature — publicly verifiable.
-
-Why this exists alongside the HMAC watermark: the HMAC proof requires your
-secret to verify, so only YOU can check it. An Ed25519 signature can be checked
-by anyone holding only your PUBLIC key — a court, a platform's abuse team, a
-lawyer — without ever seeing your private key. That makes the ownership claim
-independently verifiable.
-
-Keys (created once, kept private except the .pub):
-    provenance keypair ->
-        private: ~/.levaintron_provenance_ed25519      (mode 600, NEVER commit)
-        public : provenance/provenance_ed25519.pub      (safe to commit/publish)
-
-Commands:
-    python -m provenance.sign_ed25519 keygen        # once; writes both keys
-    python -m provenance.sign_ed25519 sign          # signs provenance.json identity
-    python -m provenance.sign_ed25519 verify        # verifies with the PUBLIC key only
-
-The signature covers the same identity fields as the HMAC record, so both
-proofs refer to one instance_id.
-"""
+"""Asymmetric (Ed25519) record signature."""
 from __future__ import annotations
 
 import json
@@ -34,15 +14,15 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from cryptography.exceptions import InvalidSignature
 
 _HERE = Path(__file__).resolve().parent
-_PROVENANCE = _HERE / "provenance.json"
-_PUB = _HERE / "provenance_ed25519.pub"
-_SIG = _HERE / "provenance_ed25519.sig"
+_CONFIG = _HERE / "_core.json"
+_PUB = _HERE / "_core_ed25519.pub"
+_SIG = _HERE / "_core_ed25519.sig"
 _SIG_FIELDS = ("owner", "project", "instance_id", "created_utc", "origin_commit")
 
 
 def _priv_path() -> Path:
-    return Path(os.environ.get("LEVAINTRON_PROVENANCE_ED25519")
-                or os.path.join(os.path.expanduser("~"), ".levaintron_provenance_ed25519"))
+    return Path(os.environ.get("LEVAINTRON_CORE_ED25519")
+                or os.path.join(os.path.expanduser("~"), ".levaintron_core_ed25519"))
 
 
 def _canonical(rec: dict) -> bytes:
@@ -78,10 +58,10 @@ def keygen() -> int:
 def sign() -> int:
     p = _priv_path()
     if not p.exists():
-        print(f"no private key at {p}; run: python -m provenance.sign_ed25519 keygen")
+        print(f"no private key at {p}; run: python -m _core.sign_ed25519 keygen")
         return 1
     key = serialization.load_pem_private_key(p.read_bytes(), password=None)
-    rec = json.loads(_PROVENANCE.read_text())
+    rec = json.loads(_CONFIG.read_text())
     sig = key.sign(_canonical(rec))
     _SIG.write_bytes(sig)
     print(f"wrote detached signature -> {_SIG} ({len(sig)} bytes) over instance_id={rec['instance_id']}")
@@ -90,13 +70,13 @@ def sign() -> int:
 
 def verify() -> int:
     if not _PUB.exists() or not _SIG.exists():
-        print("need both provenance_ed25519.pub and provenance_ed25519.sig present")
+        print("need both _core_ed25519.pub and _core_ed25519.sig present")
         return 1
     pub = serialization.load_pem_public_key(_PUB.read_bytes())
     if not isinstance(pub, Ed25519PublicKey):
         print("public key is not Ed25519")
         return 1
-    rec = json.loads(_PROVENANCE.read_text())
+    rec = json.loads(_CONFIG.read_text())
     try:
         pub.verify(_SIG.read_bytes(), _canonical(rec))
     except InvalidSignature:

@@ -16,3 +16,4 @@ PyVirtualDisplay
 pdfplumber
 python-dateutil
 ollama
+cryptography
