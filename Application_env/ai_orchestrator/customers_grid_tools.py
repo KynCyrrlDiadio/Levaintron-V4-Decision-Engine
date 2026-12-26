@@ -337,7 +337,7 @@ class CustomersGridScraper(OrderHubScraper):
         return None
 
     def set_items_per_page(self, size: int = 35) -> bool:
-        """The grid pages 10 customers at a time; Co-op sits beyond page 1."""
+        """The grid pages 10 customers at a time; Pantry Demo sits beyond page 1."""
         self._wait_for_overlays_gone(label='items per page')
         self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
         time.sleep(1)
@@ -708,10 +708,17 @@ class CustomersGridScraper(OrderHubScraper):
 
     def balance_nearest_column(self, sku: str, tray_factor: int = None, lead_days: int = 3,
                                dry_run: bool = True, allow_any_nearest: bool = False,
-                               submit: bool = True) -> dict:
+                               submit: bool = True, strict_target: bool = False) -> dict:
         """Balance exactly one column: the nearest date whose grocery ADJ cells are
-        still adjustable (expected = today + lead_days rolled past Wed/Sun, the cell
-        that locks at noon).
+        still adjustable, AS READ FROM THE LIVE GRID. The hub's lock front is the source
+        of truth — it moves on holidays (no order capture on a holiday pushes the front
+        out by several days) and no calendar rule can predict that.
+        A column qualifies only when a store that actually delivers on that weekday
+        (eligible_stores) has an adjustable ADJ cell there.
+        The calendar rule (today + lead_days rolled past Wed/Sun) is still computed,
+        but only to flag an off-schedule target in the log / email. strict_target=True
+        restores the old behaviour of aborting when the two disagree.
+        allow_any_nearest is accepted for backward compatibility and has no effect.
         With submit=False the ADJ cells are written and verified but left pending so
         the caller can balance more products and submit everything with one click
         (submit_pending)."""
@@ -730,26 +737,41 @@ class CustomersGridScraper(OrderHubScraper):
                 result['range_label'] = self._range_label()
                 return result
 
-            # Nearest adjustable position across the filler rows, strictly after today.
+            # Nearest adjustable position, strictly after today, read from the grid:
+            # a column counts only when a store that delivers on that weekday for this
+            # SKU has an adjustable ADJ cell in it (an open cell for a store that does
+            # not deliver that weekday is not a balanceable column).
+            if today_pos < 0:
+                result['error'] = "today's column not found in the grid headers — nothing written"
+                return result
             cand = set()
-            for sid in fillers:
-                for c in blocks[sid]['cells']:
-                    if c['adjustable'] and c['pos'] > today_pos and eligible_stores(headers[c['pos']]['date'], sku):
-                        cand.add(c['pos'])   # only weekdays this SKU is balanced on
+            for h_pos, h in enumerate(headers):
+                if h_pos <= today_pos:
+                    continue
+                for sid in eligible_stores(h['date'], sku):
+                    cells = blocks[sid]['cells'] if sid in blocks else []
+                    if h_pos < len(cells) and cells[h_pos]['adjustable']:
+                        cand.add(h_pos)
+                        break
             if not cand:
                 result['error'] = 'no adjustable column found for any filler store'
                 return result
             pos = min(cand)
             target = headers[pos]['date']
-            # today+lead rolled past Wed/Sun (always-locked columns): Sun run -> Thu, Thu run -> Mon.
+            # Calendar rule — informational only: today+lead rolled past Wed/Sun.
             expected = expected_target_date(date.today(), lead_days, sku)
             result.update({'target_date': target.isoformat(), 'target_dow': target.strftime('%a'),
-                           'expected_date': expected.isoformat(), 'column_pos': pos})
-            if target != expected and not allow_any_nearest:
-                result['error'] = (f'nearest adjustable column is {target} but today+{lead_days} '
-                                   f'(next delivery day) is {expected}; '
-                                   f'aborting rather than guessing')
-                return result
+                           'expected_date': expected.isoformat(), 'column_pos': pos,
+                           'off_schedule': target != expected})
+            if target != expected:
+                if strict_target:
+                    result['error'] = (f'nearest adjustable column is {target} but today+{lead_days} '
+                                       f'(next delivery day) is {expected}; '
+                                       f'aborting rather than guessing (strict target)')
+                    return result
+                logger.warning(f"{sku}: grid lock front is off the calendar rule — nearest adjustable "
+                               f"column is {target} ({target.strftime('%a')}), rule expected {expected}; "
+                               f"following the grid")
 
             # Tray factor: known table vs the grid's TF badge — both must agree.
             detected = [b['tf'] for b in blocks.values() if b['tf']]

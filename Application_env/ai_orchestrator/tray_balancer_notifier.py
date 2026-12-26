@@ -24,8 +24,13 @@ def format_text(result: dict) -> str:
     lines.append(f"Levaintron Tray Balancer — {label} — {mode}")
     lines.append(f"Run at: {result.get('run_at', datetime.now().isoformat(timespec='seconds'))}")
     if result.get('target_date'):
-        lines.append(f"Target column: {result['target_date']} ({result.get('target_dow')}) "
-                     f"[expected {result.get('expected_date')}]")
+        if result.get('off_schedule'):
+            lines.append(f"Target column: {result['target_date']} ({result.get('target_dow')}) — read from the grid; "
+                         f"the hub's lock front is OFF the usual schedule (calendar rule expected "
+                         f"{result.get('expected_date')})")
+        else:
+            lines.append(f"Target column: {result['target_date']} ({result.get('target_dow')}) "
+                         f"[nearest adjustable on the grid; matches the usual schedule]")
     plan = result.get('plan') or {}
     if plan:
         lines.append(f"Tray factor: {plan.get('tray_factor')}   "
@@ -77,7 +82,7 @@ def send_balancer_summary(result: dict) -> bool:
 
 
 def _one_liner(result: dict) -> str:
-    """'500201: Co-op +9, GROCERY DEMO +8' / '500202: balanced' / '500203: ATTN <error>'."""
+    """'500201: Pantry Demo +9, GROCERY DEMO +8' / '500202: balanced' / '500203: ATTN <error>'."""
     sku = result.get('sku')
     plan = result.get('plan') or {}
     if result.get('error'):

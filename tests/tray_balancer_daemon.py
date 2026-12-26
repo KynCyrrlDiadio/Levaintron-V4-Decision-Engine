@@ -8,14 +8,17 @@ scheduled slot (default 10:00 and 11:45 — the second one just before HUB's noo
 commit, catching late Burger Joint edits) it balances ONE column for each configured SKU:
 the nearest still-adjustable delivery date. The Burger Joint
 restaurants order loose pieces; the shortfall to the next full tray is written
-as ADJ onto the grocery stores (Co-op/GROCERY DEMO Mon+Thu, Market Demo/GROCERY DEMO Tue+Fri, Co-op Sat).
+as ADJ onto the grocery stores (Pantry Demo/GROCERY DEMO Mon+Thu, Market Demo/GROCERY DEMO Tue+Fri, Pantry Demo Sat).
 No MLP, no DB tokens — pure arithmetic over the live grid.
 
 Usage:
     python3 -m tests.tray_balancer_daemon                       # schedule loop
     python3 -m tests.tray_balancer_daemon --run-now --once      # single run, exit
     python3 -m tests.tray_balancer_daemon --run-now --once --mode dry_run
-    python3 -m tests.tray_balancer_daemon --run-now --once --allow-any-nearest
+    python3 -m tests.tray_balancer_daemon --run-now --once --strict-target   # old calendar guard
+
+The target column is the nearest one the live grid shows as adjustable for a store
+that delivers that weekday; TRAY_BALANCER_LEAD_DAYS only feeds the "off schedule" note.
 
 Environment:
     TRAY_BALANCER_SCHEDULE=10:00,11:45       (comma-separated HH:MM slots, each fires once a day)
@@ -24,7 +27,8 @@ Environment:
                                               when TRAY_BALANCER_SCHEDULE is unset)
     TRAY_BALANCER_MODE=live|dry_run          (default dry_run until you flip it)
     TRAY_BALANCER_PRODUCTS=500201,500202,500203   (comma-separated SKUs, balanced in order)
-    TRAY_BALANCER_LEAD_DAYS=3
+    TRAY_BALANCER_LEAD_DAYS=3                (informational: flags an off-schedule lock front)
+    TRAY_BALANCER_STRICT_TARGET=0            (1 = abort when the grid disagrees with the calendar rule)
     TRAY_BALANCER_DEADLINE=11:58             (latest wall-clock start; the target column
                                               locks at noon and HUB's submit button is
                                               disabled 12:00-12:45 — never run into that)
@@ -112,7 +116,7 @@ def seconds_until_deadline(deadline) -> float:
 
 
 def run_balancer(mode: str, products: list, lead_days: int, allow_any_nearest: bool,
-                 email: bool, deadline=None) -> list:
+                 email: bool, deadline=None, strict_target: bool = False) -> list:
     from Application_env.ai_orchestrator.customers_grid_tools import CustomersGridScraper
     from Application_env.ai_orchestrator.tray_balancer_notifier import send_balancer_run_summary, send_email
 
@@ -164,7 +168,7 @@ def run_balancer(mode: str, products: list, lead_days: int, allow_any_nearest: b
         # Phase 1 — write + verify ADJ cells for every SKU, leaving them pending on HUB.
         for sku in products:
             res = scraper.balance_nearest_column(sku, lead_days=lead_days, dry_run=dry_run,
-                                                 allow_any_nearest=allow_any_nearest,
+                                                 strict_target=strict_target,
                                                  submit=False)
             results.append(res)
             logger.info(f"{sku}: success={res.get('success')} status={res.get('status')} "
@@ -261,7 +265,11 @@ def main():
     p.add_argument('--deadline', default=os.environ.get('TRAY_BALANCER_DEADLINE', '11:58'),
                    help="Latest HH:MM to start a scheduled run ('' disables; --run-now ignores it)")
     p.add_argument('--allow-any-nearest', action='store_true',
-                   help='Balance the nearest adjustable column even if it is not today+lead_days')
+                   help='(legacy, no effect) the nearest adjustable column on the grid is always used')
+    p.add_argument('--strict-target', action='store_true',
+                   default=os.environ.get('TRAY_BALANCER_STRICT_TARGET', '0') == '1',
+                   help='Abort when the nearest adjustable column is not today+lead_days '
+                        '(old behaviour; breaks on holiday lock shifts)')
     p.add_argument('--no-email', action='store_true')
     p.add_argument('--run-now', action='store_true')
     p.add_argument('--once', action='store_true', help='Exit after the --run-now run')
@@ -283,7 +291,8 @@ def main():
 
     if args.run_now:
         # Manual runs ignore the deadline (you may be testing at midnight).
-        run_balancer(args.mode, products, args.lead_days, args.allow_any_nearest, email, deadline=None)
+        run_balancer(args.mode, products, args.lead_days, args.allow_any_nearest, email, deadline=None,
+                     strict_target=args.strict_target)
         if args.once:
             return
 
@@ -298,7 +307,7 @@ def main():
         if slot is not None:
             logger.info(f"Slot {slot[0]:02d}:{slot[1]:02d} due")
             run_balancer(args.mode, products, args.lead_days, args.allow_any_nearest, email,
-                         deadline=deadline)
+                         deadline=deadline, strict_target=args.strict_target)
             done.add((now.date(), slot))
             done = {d for d in done if d[0] == now.date()}
     logger.info("Tray balancer daemon shutdown complete.")
