@@ -646,7 +646,7 @@ class MLPInventoryBridge:
 
     try:
         import importlib as _sig_il
-        for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
+        for _sig_mod in ("test_env.load_pipeline", "Application_env.ai_orchestrator.test_env.load_pipeline"):
             try:
                 _sig_il.import_module(_sig_mod).mark("mlp_inventory_bridge")
                 break

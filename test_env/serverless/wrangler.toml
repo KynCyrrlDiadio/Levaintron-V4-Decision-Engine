@@ -5,7 +5,7 @@
 #   wrangler secret put PULL_TOKEN          # paste a long random string
 #   # optional: wrangler secret put BEACON_TOKEN
 #   wrangler deploy
-# Then set _core.json "beacon_url" to the deployed https://...workers.dev/ URL
+# Then set test_env.json "beacon_url" to the deployed https://...workers.dev/ URL
 # (or your custom domain), and put the SAME PULL_TOKEN in the Beelink puller env.
 
 name = "levaintron-collector"

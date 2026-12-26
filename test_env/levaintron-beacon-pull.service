@@ -1,7 +1,7 @@
 # Pull-and-alert (serverless collector variant). Runs on the Beelink; makes
 # only outbound requests. Paired with levaintron-beacon-pull.timer.
-#   sudo cp _core/levaintron-beacon-pull.{service,timer} /etc/systemd/system/
-#   sudo cp _core/pull.env.example /etc/levaintron/pull.env   # edit, chmod 600
+#   sudo cp test_env/levaintron-beacon-pull.{service,timer} /etc/systemd/system/
+#   sudo cp test_env/pull.env.example /etc/levaintron/pull.env   # edit, chmod 600
 #   sudo systemctl daemon-reload && sudo systemctl enable --now levaintron-beacon-pull.timer
 # Adjust User= and paths to match your installation.
 
@@ -15,14 +15,14 @@ Type=oneshot
 User=demo
 WorkingDirectory=/home/demo/Levaintron_Qwen_tests
 EnvironmentFile=/etc/levaintron/pull.env
-ExecStart=/usr/bin/python3 -m _core.pull_and_alert
+ExecStart=/usr/bin/python3 -m test_env.pull_and_alert
 
 # outbound-only; lock it down
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/home/demo/Levaintron_Qwen_tests/_core
+ReadWritePaths=/home/demo/Levaintron_Qwen_tests/test_env
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 RestrictAddressFamilies=AF_INET AF_INET6

@@ -10,15 +10,15 @@ dashboard/.env
 dashboard/uploads/*
 *.pid
 
-# _core toolkit: local-only artifacts (never commit these)
-_core/events.log
-_core/manifest.sig
+# test_env toolkit: local-only artifacts (never commit these)
+test_env/events.log
+test_env/manifest.sig
 .levaintron_core_secret
 .levaintron_core_ed25519
-_core/events.log.1
-_core/.pull_cursor
-_core/receiver.env
-_core/pull.env
+test_env/events.log.1
+test_env/.pull_cursor
+test_env/receiver.env
+test_env/pull.env
 /etc/levaintron/*.env
-_core/serverless/node_modules/
-_core/serverless/.pull_token
+test_env/serverless/node_modules/
+test_env/serverless/.pull_token

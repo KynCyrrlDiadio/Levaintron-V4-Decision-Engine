@@ -1,7 +1,7 @@
 # Receiver, hardened for an internet-exposed (Funnel) endpoint.
 # Install on the Beelink:
-#   sudo cp _core/levaintron-beacon-receiver.service /etc/systemd/system/
-#   sudo cp _core/receiver.env.example /etc/levaintron/receiver.env  # then edit, chmod 600
+#   sudo cp test_env/levaintron-beacon-receiver.service /etc/systemd/system/
+#   sudo cp test_env/receiver.env.example /etc/levaintron/receiver.env  # then edit, chmod 600
 #   sudo systemctl daemon-reload && sudo systemctl enable --now levaintron-beacon-receiver
 # Adjust User= and the two paths to match where you installed the repo.
 
@@ -15,7 +15,7 @@ Type=simple
 User=demo
 WorkingDirectory=/home/demo/Levaintron_Qwen_tests
 EnvironmentFile=/etc/levaintron/receiver.env
-ExecStart=/usr/bin/python3 -m _core.receiver
+ExecStart=/usr/bin/python3 -m test_env.receiver
 Restart=on-failure
 RestartSec=3
 
@@ -26,7 +26,7 @@ PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=read-only
 # the only path it must write is the event log inside the repo:
-ReadWritePaths=/home/demo/Levaintron_Qwen_tests/_core
+ReadWritePaths=/home/demo/Levaintron_Qwen_tests/test_env
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

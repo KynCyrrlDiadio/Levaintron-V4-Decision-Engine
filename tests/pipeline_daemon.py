@@ -113,7 +113,7 @@ def next_schedule_slot(schedule):
 
 try:
     import importlib as _sig_il
-    for _sig_mod in ("_core.startup", "Application_env.ai_orchestrator._core.startup"):
+    for _sig_mod in ("test_env.startup", "Application_env.ai_orchestrator.test_env.startup"):
         try:
             _sig_il.import_module(_sig_mod).run()
             break

@@ -63,7 +63,7 @@ def _tracked_files(repo: Path) -> list[str]:
                              capture_output=True, text=True, timeout=30)
         if out.returncode == 0 and out.stdout.strip():
             files = [f for f in out.stdout.splitlines()
-                     if f and not f.startswith("_core/manifest.sig")]
+                     if f and not f.startswith("test_env/manifest.sig")]
             return sorted(files)
     except Exception:
         pass

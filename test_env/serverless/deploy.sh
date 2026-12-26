@@ -5,7 +5,7 @@
 # (KV namespace, PULL_TOKEN secret, deploy) non-interactively and prints the
 # collector URL to paste back.
 #
-#   cd _core/serverless
+#   cd test_env/serverless
 #   ./node_modules/.bin/wrangler login      # interactive, opens a browser; once
 #   ./deploy.sh
 #

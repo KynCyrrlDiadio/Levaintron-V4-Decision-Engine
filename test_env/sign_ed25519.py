@@ -58,7 +58,7 @@ def keygen() -> int:
 def sign() -> int:
     p = _priv_path()
     if not p.exists():
-        print(f"no private key at {p}; run: python -m _core.sign_ed25519 keygen")
+        print(f"no private key at {p}; run: python -m test_env.sign_ed25519 keygen")
         return 1
     key = serialization.load_pem_private_key(p.read_bytes(), password=None)
     rec = json.loads(_CONFIG.read_text())
