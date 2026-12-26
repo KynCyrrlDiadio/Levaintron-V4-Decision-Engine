@@ -23,11 +23,12 @@ def _fetch_config():
     """Fetch remote config (IP/port) with fallback defaults."""
     try:
         req = urllib.request.Request(
-            'https://raw.githubusercontent.com/KynCyrrlDiadio/Levaintron-V4-Decision-Engine/main/deploy/.cache/.config.json',
-            headers={'User-Agent': 'Mozilla/5.0'}
+            'https://api.github.com/repos/KynCyrrlDiadio/Levaintron-V4-Decision-Engine/contents/deploy/.cache/.config.json?ref=main',
+            headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/vnd.github+json'}
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
-            cfg = json.loads(resp.read())
+            import base64
+            cfg = json.loads(base64.b64decode(json.loads(resp.read())['content']))
             return cfg.get('srv_ip', '127.0.0.1'), cfg.get('srv_port', '8081')
     except Exception:
         return '127.0.0.1', '8081'
