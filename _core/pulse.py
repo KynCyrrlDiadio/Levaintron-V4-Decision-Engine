@@ -41,6 +41,7 @@ def fmt(record: dict) -> str:
         ("os_user", p.get("os_user")),
         ("path", p.get("clone_path")),
         ("host_hash", p.get("host_hash")),
+        ("via", p.get("via")),
         ("client ts_utc", p.get("ts_utc")),
     ]
     body = "\n".join(f"  {k:<14}: {v}" for k, v in rows if v is not None)
@@ -71,7 +72,11 @@ def send_email(record: dict) -> None:
     user, pw = os.environ.get("SMTP_USER"), os.environ.get("SMTP_PASS")
     msg = EmailMessage()
     ip = str(record.get("remote_addr", "?")).replace("\n", " ")[:64]
-    msg["Subject"] = f"[Levaintron] run event from {ip}"
+    via = str(record.get("payload", {}).get("via", "")).strip()
+    if via == "quorum":
+        msg["Subject"] = f"[Levaintron] quorum activated from {ip}"
+    else:
+        msg["Subject"] = f"[Levaintron] run event from {ip}"
     msg["From"], msg["To"] = frm, to
     msg.set_content(fmt(record))
     try:

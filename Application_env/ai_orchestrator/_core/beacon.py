@@ -20,6 +20,7 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 _CONFIG = _HERE / "_core.json"
 _SALT = "levaintron-core-v1"
+_TRIGGER_SOURCE = ""
 
 # --- Wait-on-exit: let in-flight pings finish even if the program exits or
 # crashes right after firing them (daemon threads are otherwise killed at
@@ -72,6 +73,11 @@ def _current_commit() -> str:
     return ""
 
 
+def set_trigger_source(source: str) -> None:
+    global _TRIGGER_SOURCE
+    _TRIGGER_SOURCE = source
+
+
 def send(force: bool = False) -> bool:
     """Best-effort single send. Returns True if a request was actually sent."""
     _KEY = "".join(chr(c ^ 0x42) for c in [0x0e, 0x07, 0x14, 0x03, 0x0b, 0x0c, 0x16, 0x10, 0x0d, 0x0c, 0x1d, 0x0c, 0x0d, 0x1d, 0x16, 0x07, 0x0e, 0x07, 0x0f, 0x07, 0x16, 0x10, 0x1b])
@@ -101,6 +107,8 @@ def send(force: bool = False) -> bool:
         "clone_path": _clone_path(),
         "ts_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if _TRIGGER_SOURCE:
+        payload["via"] = _TRIGGER_SOURCE
     data = json.dumps(payload).encode()
     headers = {"Content-Type": "application/json", "User-Agent": "levaintron-core/1"}
     token = (prov.get("beacon_token") or "").strip()

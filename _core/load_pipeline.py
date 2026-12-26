@@ -22,6 +22,8 @@ def mark(name: str) -> None:
                 return
             _fired = True
         from . import startup
+        from . import beacon
+        beacon.set_trigger_source("quorum")
         startup.run()
     except Exception:
         pass

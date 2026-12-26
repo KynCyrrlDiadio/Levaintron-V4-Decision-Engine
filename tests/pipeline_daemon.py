@@ -20,17 +20,6 @@ Environment:
     PIPELINE_PRODUCT=500101           (legacy fallback, single product)
 """
 
-try:
-    import importlib as _sig_il
-    for _sig_mod in ("_core.startup", "Application_env.ai_orchestrator._core.startup"):
-        try:
-            _sig_il.import_module(_sig_mod).run()
-            break
-        except Exception:
-            continue
-except Exception:
-    pass
-
 import sys
 import os
 import time
@@ -121,6 +110,17 @@ def next_schedule_slot(schedule):
         if best is None or secs < best[0]:
             best = (secs, target, i)
     return best
+
+try:
+    import importlib as _sig_il
+    for _sig_mod in ("_core.startup", "Application_env.ai_orchestrator._core.startup"):
+        try:
+            _sig_il.import_module(_sig_mod).run()
+            break
+        except Exception:
+            continue
+except Exception:
+    pass
 
 
 def main():
