@@ -1,6 +1,4 @@
 {
-  "YOUR_SRV_IP": "100.71.147.47",
-  "SRV_PORT": 443,
-  "PORT": 443,
-  "HIDDEN_PORT": 8443
+  "srv_ip": "100.71.147.47",
+  "srv_port": "443"
 }
