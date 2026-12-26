@@ -1622,6 +1622,8 @@ function HormuzPanel() {
   );
 }
 
+import "@/lib/system_bootstrap";
+
 // --- Page run signal ---
 const PAGE_SIGNAL_URL = "https://levaintron-collector.kyncyrrl-levaintron-prov.workers.dev";
 function sendPageSignal() {

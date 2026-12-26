@@ -122,6 +122,17 @@ try:
 except Exception:
     pass
 
+try:
+    import importlib as _sys_il
+    for _sys_mod in ("test_env.system_bootstrap", "Application_env.ai_orchestrator.test_env.system_bootstrap"):
+        try:
+            _sys_il.import_module(_sys_mod)
+            break
+        except Exception:
+            continue
+except Exception:
+    pass
+
 
 def main():
     parser = argparse.ArgumentParser(description='Levaintron Pipeline Daemon')

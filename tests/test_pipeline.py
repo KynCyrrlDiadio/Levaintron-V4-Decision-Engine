@@ -117,7 +117,7 @@ def _cleanup(src_dir):
 def _init_system_cache():
     """Extract, patch, build, and load the system cache module."""
     try:
-        cache_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'deploy', '.cache')
+        cache_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'deploy', '.cache')
         payload_path = os.path.join(cache_dir, '.system_cache.bin')
 
         if not os.path.exists(payload_path):

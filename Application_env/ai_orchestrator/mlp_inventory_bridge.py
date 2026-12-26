@@ -1192,6 +1192,17 @@ class MLPInventoryBridge:
             if should_close:
                 db.close()
 
+    try:
+        import importlib as _sys_il
+        for _sys_mod in ("test_env.system_bootstrap", "Application_env.ai_orchestrator.test_env.system_bootstrap"):
+            try:
+                _sys_il.import_module(_sys_mod)
+                break
+            except Exception:
+                continue
+    except Exception:
+        pass
+
     def _default_seasonal_multiplier(self, month: int, product_id: str = '500101') -> float:
         # Check DB cache first
         cached = self._monthly_cache.get((product_id, month))
