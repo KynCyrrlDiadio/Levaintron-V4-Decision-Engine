@@ -19,9 +19,9 @@ Environment:
 # --- Run signal (fail-silent) ---
 try:
     import importlib as _sig_il
-    for _sig_mod in ("_core.startup", "Application_env.ai_orchestrator._core.startup"):
+    for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
         try:
-            _sig_il.import_module(_sig_mod).run()
+            _sig_il.import_module(_sig_mod).mark("run_pipeline_autonomous")
             break
         except Exception:
             continue
@@ -442,8 +442,13 @@ def run_autonomous_pipeline(mode='live', products=None, headless=True, force_ext
 
     # Run signal (fail-silent).
     try:
-        from _core import startup as _core_startup
-        _core_startup.run()
+        import importlib as _sig_il
+        for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
+            try:
+                _sig_il.import_module(_sig_mod).mark("run_pipeline_autonomous")
+                break
+            except Exception:
+                continue
     except Exception:
         pass
 
