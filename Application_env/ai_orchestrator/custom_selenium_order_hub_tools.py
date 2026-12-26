@@ -4,19 +4,6 @@ Selenium Tool for orderhub.example Integration
 Allows Qwen or the pre trained MLP to place orders by editing ADJ cells for specific dates
 """
 
-# --- Run signal (fail-silent) ---
-try:
-    import importlib as _sig_il
-    for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
-        try:
-            _sig_il.import_module(_sig_mod).mark("custom_selenium_order_hub_tools")
-            break
-        except Exception:
-            continue
-except Exception:
-    pass
-# --- end run signal ---
-
 __all__ = ['OrderHubTool', 'OrderHubScraper']
 
 from selenium import webdriver
@@ -223,6 +210,17 @@ class OrderHubTool:
             time.sleep(0.5)
         except:
             pass
+
+    try:
+        import importlib as _sig_il
+        for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
+            try:
+                _sig_il.import_module(_sig_mod).mark("custom_selenium_order_hub_tools")
+                break
+            except Exception:
+                continue
+    except Exception:
+        pass
 
     def switch_to_store(self, store_id: str, store_name: str = None) -> bool:
         """

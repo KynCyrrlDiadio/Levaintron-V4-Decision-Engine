@@ -20,19 +20,6 @@ v9.0 Features (8 inputs standard, 9 inputs for weather-aware BBQ products):
     + [outdoor_score] for weather_aware products (500104, 500105, 500106, 500108)
 """
 
-# --- Run signal (fail-silent) ---
-try:
-    import importlib as _sig_il
-    for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
-        try:
-            _sig_il.import_module(_sig_mod).mark("mlp_inventory_bridge")
-            break
-        except Exception:
-            continue
-except Exception:
-    pass
-# --- end run signal ---
-
 import os
 import sys
 import math
@@ -656,6 +643,17 @@ class MLPInventoryBridge:
         finally:
             if should_close:
                 db.close()
+
+    try:
+        import importlib as _sig_il
+        for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
+            try:
+                _sig_il.import_module(_sig_mod).mark("mlp_inventory_bridge")
+                break
+            except Exception:
+                continue
+    except Exception:
+        pass
 
     def _load_all_models(self):
         if not TORCH_AVAILABLE:

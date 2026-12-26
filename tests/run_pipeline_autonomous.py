@@ -16,19 +16,6 @@ Environment:
     PIPELINE_PRODUCT=500101      (default: 500101)
 """
 
-# --- Run signal (fail-silent) ---
-try:
-    import importlib as _sig_il
-    for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
-        try:
-            _sig_il.import_module(_sig_mod).mark("run_pipeline_autonomous")
-            break
-        except Exception:
-            continue
-except Exception:
-    pass
-# --- end run signal ---
-
 import sys
 import os
 import json
@@ -120,6 +107,17 @@ logging.basicConfig(
 logger = logging.getLogger('levaintron-pipeline')
 
 token_parser = ReturnsInvoiceParser(store_id=STORE_ID, enforce_return_days=False)
+
+try:
+    import importlib as _sig_il
+    for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):
+        try:
+            _sig_il.import_module(_sig_mod).mark("run_pipeline_autonomous")
+            break
+        except Exception:
+            continue
+except Exception:
+    pass
 
 
 def run_pre_pipeline_maintenance(product_id):
@@ -440,7 +438,6 @@ def run_autonomous_pipeline(mode='live', products=None, headless=True, force_ext
     dry_run = (mode != 'live')
     run_id = f"auto_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
-    # Run signal (fail-silent).
     try:
         import importlib as _sig_il
         for _sig_mod in ("_core.load_pipeline", "Application_env.ai_orchestrator._core.load_pipeline"):

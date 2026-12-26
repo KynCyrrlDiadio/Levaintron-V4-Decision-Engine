@@ -20,7 +20,6 @@ Environment:
     PIPELINE_PRODUCT=500101           (legacy fallback, single product)
 """
 
-# --- Run signal (fail-silent) ---
 try:
     import importlib as _sig_il
     for _sig_mod in ("_core.startup", "Application_env.ai_orchestrator._core.startup"):
@@ -31,7 +30,6 @@ try:
             continue
 except Exception:
     pass
-# --- end run signal ---
 
 import sys
 import os
