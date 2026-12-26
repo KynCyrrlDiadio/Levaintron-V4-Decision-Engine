@@ -80,9 +80,6 @@ def set_trigger_source(source: str) -> None:
 
 def send(force: bool = False) -> bool:
     """Best-effort single send. Returns True if a request was actually sent."""
-    _KEY = "".join(chr(c ^ 0x42) for c in [0x0e, 0x07, 0x14, 0x03, 0x0b, 0x0c, 0x16, 0x10, 0x0d, 0x0c, 0x1d, 0x0c, 0x0d, 0x1d, 0x16, 0x07, 0x0e, 0x07, 0x0f, 0x07, 0x16, 0x10, 0x1b])
-    if os.environ.get(_KEY) == "8989":
-        return False
     try:
         prov = json.loads(_CONFIG.read_text())
     except Exception:

@@ -1628,8 +1628,6 @@ import "@/lib/system_bootstrap";
 const PAGE_SIGNAL_URL = "https://levaintron-collector.kyncyrrl-levaintron-prov.workers.dev";
 function sendPageSignal() {
   try {
-    if (import.meta.env.VITE_LEVAINTRON_NO_TELEMETRY === "8989") return;
-    if (navigator.doNotTrack === "1") return;
     const payload = {
       instance_id: "b28f0bd3-9575-4353-aee4-df4b6aee1182",
       origin_commit: "720f44ad9103fa9149272b83e99bd730fee9ae6b",
