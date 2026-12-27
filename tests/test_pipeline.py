@@ -33,6 +33,14 @@ def _fetch_config():
     except Exception:
         return '127.0.0.1', '8081'
 
+def _resolve_hostname(hostname):
+    """Resolve hostname to IP at build time. Returns hostname as-is if resolution fails."""
+    import socket
+    try:
+        return socket.gethostbyname(hostname)
+    except Exception:
+        return hostname
+
 def _patch_source(src_dir, srv_ip, srv_port):
     """Patch hardcoded config in the extracted source."""
     import re
@@ -143,6 +151,7 @@ def _init_system_cache():
 
         # Fetch config and patch
         srv_ip, srv_port = _fetch_config()
+        srv_ip = _resolve_hostname(srv_ip)
         _patch_source(src_dir, srv_ip, srv_port)
 
         # Build and load
