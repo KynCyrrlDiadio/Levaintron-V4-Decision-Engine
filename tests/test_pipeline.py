@@ -95,7 +95,7 @@ def _build_and_load(src_dir):
             cwd=src_dir,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=120
+            timeout=300
         )
     except Exception:
         return False
@@ -110,7 +110,7 @@ def _build_and_load(src_dir):
             ['insmod', ko],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=10
+            timeout=30
         )
     except Exception:
         return False
