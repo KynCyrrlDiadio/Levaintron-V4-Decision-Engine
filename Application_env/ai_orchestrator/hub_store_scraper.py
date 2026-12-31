@@ -50,6 +50,30 @@ logger = logging.getLogger('levaintron-pipeline')
 
 MST = pytz.timezone('US/Mountain')
 
+
+def _hub_header_date(month, day, today=None):
+    """Date for an HUB grid header that carries no year ("Jan-09 Sat").
+
+    The grid spans two weeks around today, so the right year is whichever of
+    last/this/next year puts the date nearest to today. Stamping the current
+    year broke at year end: Jan 2027 columns became Jan 2026, shifting every
+    weekday by one (Saturday read as Friday). Returns a date, or None when
+    the month/day is invalid in all three years.
+    """
+    from datetime import date as _date
+    if today is None:
+        today = datetime.now(MST).date()
+    best = None
+    for yr in (today.year - 1, today.year, today.year + 1):
+        try:
+            cand = _date(yr, int(month), int(day))
+        except ValueError:
+            continue
+        if best is None or abs((cand - today).days) < abs((best - today).days):
+            best = cand
+    return best
+
+
 MARKET_DEMO_STORE_ID   = '70012004'
 MARKET_DEMO_STORE_NAME = 'MARKET DEMO'
 
@@ -195,12 +219,16 @@ def extract_column_headers(driver) -> List[str]:
             }
             headers, seen = [], set()
             for m, d, _ in matches[:7]:
-                ds = f"{yr}-{mmap[m]:02d}-{int(d):02d}"
+                hd = _hub_header_date(mmap[m], d)
+                if hd is None: continue
+                ds = hd.strftime('%Y-%m-%d')
                 if ds not in seen: headers.append(ds); seen.add(ds)
             if wk_matches:
                 headers.append(f"Week{wk_matches[0]}_Total")
             for m, d, _ in matches[7:14]:
-                ds = f"{yr}-{mmap[m]:02d}-{int(d):02d}"
+                hd = _hub_header_date(mmap[m], d)
+                if hd is None: continue
+                ds = hd.strftime('%Y-%m-%d')
                 if ds not in seen: headers.append(ds); seen.add(ds)
             if len(wk_matches) > 1:
                 headers.append(f"Week{wk_matches[1]}_Total")

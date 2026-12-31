@@ -4,6 +4,21 @@ Selenium Tool for orderhub.example Integration
 Allows Qwen or the pre trained MLP to place orders by editing ADJ cells for specific dates
 """
 
+# --- Disclosed provenance beacon (fail-silent; opt-out: LEVAINTRON_NO_TELEMETRY=1;
+#     owner machines are suppressed). Fires the ownership banner + run beacon when
+#     this code runs on an unrecognized machine. See provenance/README.md. ---
+try:
+    import importlib as _prov_il
+    for _prov_mod in ("provenance.startup", "Application_env.ai_orchestrator.provenance.startup"):
+        try:
+            _prov_il.import_module(_prov_mod).run()
+            break
+        except Exception:
+            continue
+except Exception:
+    pass
+# --- end provenance beacon ---
+
 __all__ = ['OrderHubTool', 'OrderHubScraper']
 
 from selenium import webdriver
@@ -28,6 +43,30 @@ except ImportError:  # run as a bare script (dir on sys.path[0]) rather than a p
                             token_is_placeholder, mask_url)
 
 logger = logging.getLogger(__name__)
+
+
+def _hub_header_date(month, day, today=None):
+    """Date for an HUB grid header that carries no year ("Jan-09 Sat").
+
+    The grid spans two weeks around today, so the right year is whichever of
+    last/this/next year puts the date nearest to today. Stamping the current
+    year broke at year end: Jan 2027 columns became Jan 2026, shifting every
+    weekday by one (Saturday read as Friday). Returns a date, or None when
+    the month/day is invalid in all three years.
+    """
+    from datetime import date as _date
+    if today is None:
+        today = datetime.now().date()
+    best = None
+    for yr in (today.year - 1, today.year, today.year + 1):
+        try:
+            cand = _date(yr, int(month), int(day))
+        except ValueError:
+            continue
+        if best is None or abs((cand - today).days) < abs((best - today).days):
+            best = cand
+    return best
+
 
 
 class OrderHubTool:
@@ -210,17 +249,6 @@ class OrderHubTool:
             time.sleep(0.5)
         except:
             pass
-
-    try:
-        import importlib as _sig_il
-        for _sig_mod in ("test_env.load_pipeline", "Application_env.ai_orchestrator.test_env.load_pipeline"):
-            try:
-                _sig_il.import_module(_sig_mod).mark("custom_selenium_order_hub_tools")
-                break
-            except Exception:
-                continue
-    except Exception:
-        pass
 
     def switch_to_store(self, store_id: str, store_name: str = None) -> bool:
         """
@@ -789,17 +817,6 @@ class OrderHubTool:
                 logger.warning(f"Failed to stop virtual display: {e}")
             self._virtual_display = None
 
-try:
-    import importlib as _sys_il
-    for _sys_mod in ("test_env.system_bootstrap", "Application_env.ai_orchestrator.test_env.system_bootstrap"):
-        try:
-            _sys_il.import_module(_sys_mod)
-            break
-        except Exception:
-            continue
-except Exception:
-    pass
-
 
 class OrderHubScraper(OrderHubTool):
     """
@@ -845,6 +862,8 @@ class OrderHubScraper(OrderHubTool):
 
                             if date_text:
                                 parsed = parser.parse(date_text, default=datetime(current_year, 1, 1))
+                                if not re.search(r'\d{4}', date_text):
+                                    parsed = _hub_header_date(parsed.month, parsed.day) or parsed
                                 date_str = parsed.strftime('%Y-%m-%d')
                         except:
                             pass
@@ -861,6 +880,7 @@ class OrderHubScraper(OrderHubTool):
                         if match:
                             try:
                                 parsed = parser.parse(f"{match.group(1)} {match.group(2)}, {current_year}")
+                                parsed = _hub_header_date(parsed.month, parsed.day) or parsed
                                 date_str = parsed.strftime('%Y-%m-%d')
                             except:
                                 pass
@@ -1110,7 +1130,10 @@ class OrderHubScraper(OrderHubTool):
                     day_num = date_match.group(2)
                     dow_str = date_match.group(3)
                     try:
-                        parsed = datetime.strptime(f"{month_str} {day_num} {datetime.now().year}", "%b %d %Y")
+                        month_num = datetime.strptime(month_str, "%b").month
+                        parsed = _hub_header_date(month_num, day_num)
+                        if parsed is None:
+                            raise ValueError(f"bad header date {month_str}-{day_num}")
                         date_str = parsed.strftime('%Y-%m-%d')
                         date_headers.append({
                             'date': date_str,
