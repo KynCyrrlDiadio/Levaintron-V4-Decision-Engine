@@ -114,7 +114,9 @@ def _decision_view(d):
     return {
         'date': d.get('delivery_date', '?'),
         'qty': qty,
-        'action': 'HOLD' if qty == 0 else f'ORDER {qty}',
+        # Operator pin (order_pins): the quantity is the operator's, not the MLP's.
+        'action': (f'PIN {qty}' if d.get('pinned') else ('HOLD' if qty == 0 else f'ORDER {qty}')),
+        'pinned': bool(d.get('pinned')),
         'stock': stock,
         'conf': conf,
         'method': d.get('method', '?'),

@@ -8,7 +8,7 @@ scheduled slot (default 10:00 and 11:45 — the second one just before HUB's noo
 commit, catching late Burger Joint edits) it balances ONE column for each configured SKU:
 the nearest still-adjustable delivery date. The Burger Joint
 restaurants order loose pieces; the shortfall to the next full tray is written
-as ADJ onto the grocery stores (Pantry Demo/GROCERY DEMO Mon+Thu, Market Demo/GROCERY DEMO Tue+Fri, Pantry Demo Sat).
+as ADJ onto the grocery stores (Market Demo/GROCERY DEMO Mon+Thu, GROCERY DEMO/Pantry Demo Tue+Fri, Pantry Demo Sat — see tray_balancer_math).
 No MLP, no DB tokens — pure arithmetic over the live grid.
 
 Usage:

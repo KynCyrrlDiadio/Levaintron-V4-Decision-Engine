@@ -59,7 +59,7 @@ def _seed_hormuz_cache(global_val, overrides):
 
 
 def project(products, hormuz_global=None, hormuz_overrides=None,
-            store_id='70012004', include_decisions=False):
+            store_id='70012004', include_decisions=False, what_if_pins=None):
     # include_decisions=True loads MLP models so the Save confirmation modal
     # can show the projected HOLD/ORDER decisions for the next pipeline run.
     # Wrap construction + Hormuz seeding + projection loop in the stdout
@@ -97,7 +97,9 @@ def project(products, hormuz_global=None, hormuz_overrides=None,
                 }
 
                 if include_decisions:
-                    entry['decisions'] = _project_mlp_decisions(bridge, pid)
+                    pins = _pins_for_preview(pid, store_id, what_if_pins)
+                    entry['pins'] = pins
+                    entry['decisions'] = _project_mlp_decisions(bridge, pid, pins=pins)
 
                 results.append(entry)
             except Exception as e:
@@ -248,10 +250,30 @@ def solve_target(product_id, target_remaining, hormuz_global=None,
     }
 
 
-def _project_mlp_decisions(bridge, product_id):
+def _pins_for_preview(product_id, store_id, what_if_pins):
+    """Pins the preview should honour: the active rows in order_pins, with
+    what_if_pins ({product_id: {date: qty | None}}) laid on top. A None value
+    lifts a stored pin for the preview only. Nothing is written."""
+    pins = {}
+    try:
+        from Application_env.ai_orchestrator import order_pins
+        for r in order_pins.get_pins(product_id=product_id, store_id=store_id):
+            pins[str(r['delivery_date'])[:10]] = int(r['quantity'])
+    except Exception as e:
+        print(f"order pins unreadable for preview ({type(e).__name__}: {e})", file=sys.stderr)
+    for day, qty in ((what_if_pins or {}).get(str(product_id)) or {}).items():
+        if qty is None:
+            pins.pop(str(day)[:10], None)
+        else:
+            pins[str(day)[:10]] = int(qty)
+    return pins
+
+
+def _project_mlp_decisions(bridge, product_id, pins=None):
     """Run the MLP against synthetic adjustable_dates (next 6 valid delivery
     days) using pipeline_incoming=0. Mirrors what the next pipeline run would
-    decide given the previewed Hormuz value, without needing HUB scrape."""
+    decide given the previewed Hormuz value, without needing HUB scrape.
+    pins ({date: qty}) are applied exactly as the runner applies them."""
     from datetime import date, timedelta
 
     today = date.today()
@@ -261,11 +283,17 @@ def _project_mlp_decisions(bridge, product_id):
     while len(adjustable_dates) < 6 and offset < 14:
         d = today + timedelta(days=offset)
         if d.weekday() in valid_dows:
+            # Same shape the HUB scraper hands the bridge: 'date' is a
+            # 'YYYY-MM-DD' STRING. (A date object here made the bridge's
+            # strptime fail inside its bare except, so every date was skipped
+            # and the preview came back empty.)
             adjustable_dates.append({
-                'date': d,
-                'offset': offset,
+                'date': d.isoformat(),
+                'offset_from_today': offset,
+                'dow': d.strftime('%a'),
                 'fo_value': 0,
-                'adj_value': 0,
+                'current_adj': 0,
+                'current_so': 0,
             })
         offset += 1
 
@@ -274,17 +302,23 @@ def _project_mlp_decisions(bridge, product_id):
             product_id=product_id,
             adjustable_dates=adjustable_dates,
             pipeline_incoming=0,
+            pins=pins,
         )
-        return [
-            {
-                'date': d.get('date').isoformat() if hasattr(d.get('date'), 'isoformat') else str(d.get('date')),
-                'action': d.get('action', 'UNKNOWN'),
-                'qty': d.get('qty', 0),
-                'stock_after': d.get('stock_after', 0),
+        out = []
+        for d in decisions:
+            qty = int(d.get('final_decision', 0) or 0)
+            out.append({
+                'date': d.get('delivery_date'),
+                'action': 'PIN' if d.get('pinned') else ('ORDER' if qty > 0 else 'HOLD'),
+                'qty': qty,
+                # Shelf the MLP saw on the delivery morning, before this order lands.
+                'stock_after': d.get('projected_stock_at_delivery', 0),
                 'confidence': d.get('confidence', 0),
-            }
-            for d in decisions
-        ]
+                'override_reason': d.get('override_reason'),
+                'pinned': bool(d.get('pinned')),
+                'mlp_unpinned_qty': d.get('mlp_unpinned_decision'),
+            })
+        return out
     except Exception as e:
         return [{'error': f"{type(e).__name__}: {e}"}]
 
@@ -300,6 +334,10 @@ def main():
     parser.add_argument('--store-id', default='70012004')
     parser.add_argument('--include-decisions', action='store_true',
                         help='Also run MLP for projected HOLD/ORDER decisions (slower)')
+    parser.add_argument('--what-if-pins', type=str, default=None,
+                        help='Preview-only operator pins laid over the stored ones, JSON '
+                             '{"PRODUCT": {"YYYY-MM-DD": QTY}} (QTY null lifts a stored pin). '
+                             'Needs --include-decisions. Nothing is saved.')
     parser.add_argument('--json', action='store_true',
                         help='Emit JSON to stdout (default: pretty-print)')
     parser.add_argument('--solve-target', type=int, default=None,
@@ -333,6 +371,7 @@ def main():
             hormuz_overrides=overrides,
             store_id=args.store_id,
             include_decisions=args.include_decisions,
+            what_if_pins=json.loads(args.what_if_pins) if args.what_if_pins else None,
         )
 
     if args.json:

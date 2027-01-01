@@ -8,7 +8,7 @@ from datetime import date
 sys.path.insert(0, '.')
 from Application_env.ai_orchestrator.tray_balancer_math import (  # noqa: E402
     ColumnRow, compute_shortfall, eligible_stores, split_shortfall, plan_balance,
-    STORE_MARKET_DEMO, STORE_GROCERY_DEMO, STORE_COOP, PRODUCT_TRAY_FACTORS, DEFAULT_PRODUCTS,
+    STORE_MARKET_DEMO, STORE_GROCERY_DEMO, STORE_PANTRY_DEMO, PRODUCT_TRAY_FACTORS, DEFAULT_PRODUCTS,
     subtract_threshold, allocate_removal, expected_target_date,
     filler_stores_for, PRODUCT_FILLER_EXCLUDE, STORE_VALUE_FOODS_DEMO, PRODUCT_LEAD_DAYS, lead_days_for,
 )
@@ -16,9 +16,9 @@ from Application_env.ai_orchestrator.tray_balancer_math import (  # noqa: E402
 BURGER_JOINT = ['70012021', '70012022', '70012023', '70012024']
 
 
-def rows(burger_joint_fo, market_demo=(0, 0, 0, True), grocery_demo=(0, 0, 0, True), coop=(0, 0, 0, True), value_foods_demo=None):
+def rows(burger_joint_fo, market_demo=(0, 0, 0, True), grocery_demo=(0, 0, 0, True), pantry_demo=(0, 0, 0, True), value_foods_demo=None):
     out = [ColumnRow(store_id=s, fo=f, adjustable=True) for s, f in zip(BURGER_JOINT, burger_joint_fo)]
-    for sid, (so, adj, fo, adjus) in ((STORE_MARKET_DEMO, market_demo), (STORE_GROCERY_DEMO, grocery_demo), (STORE_COOP, coop)):
+    for sid, (so, adj, fo, adjus) in ((STORE_MARKET_DEMO, market_demo), (STORE_GROCERY_DEMO, grocery_demo), (STORE_PANTRY_DEMO, pantry_demo)):
         out.append(ColumnRow(store_id=sid, so=so, adj=adj, fo=fo, adjustable=adjus))
     if value_foods_demo is not None:
         so, adj, fo, adjus = value_foods_demo
@@ -43,56 +43,59 @@ class ShortfallTests(unittest.TestCase):
 
 class EligibilityTests(unittest.TestCase):
     def test_priority_by_weekday(self):
-        self.assertEqual(eligible_stores(date(2026, 11, 2)), [STORE_COOP, STORE_GROCERY_DEMO])    # Mon
-        self.assertEqual(eligible_stores(date(2026, 11, 3)), [STORE_MARKET_DEMO, STORE_GROCERY_DEMO])  # Tue
+        # Balancer schedule 2027-01-01: Market Demo Mon/Thu, Pantry Demo Tue/Fri/Sat, GROCERY DEMO every delivery day.
+        self.assertEqual(eligible_stores(date(2026, 11, 2)), [STORE_MARKET_DEMO, STORE_GROCERY_DEMO])  # Mon
+        self.assertEqual(eligible_stores(date(2026, 11, 3)), [STORE_GROCERY_DEMO, STORE_PANTRY_DEMO])    # Tue
         self.assertEqual(eligible_stores(date(2026, 11, 4)), [])                         # Wed
-        self.assertEqual(eligible_stores(date(2026, 11, 5)), [STORE_COOP, STORE_GROCERY_DEMO])    # Thu
-        self.assertEqual(eligible_stores(date(2026, 11, 6)), [STORE_MARKET_DEMO, STORE_GROCERY_DEMO])  # Fri
-        self.assertEqual(eligible_stores(date(2026, 11, 7)), [STORE_COOP])               # Sat
+        self.assertEqual(eligible_stores(date(2026, 11, 5)), [STORE_MARKET_DEMO, STORE_GROCERY_DEMO])  # Thu
+        self.assertEqual(eligible_stores(date(2026, 11, 6)), [STORE_GROCERY_DEMO, STORE_PANTRY_DEMO])    # Fri
+        self.assertEqual(eligible_stores(date(2026, 11, 7)), [STORE_PANTRY_DEMO])               # Sat
         self.assertEqual(eligible_stores(date(2026, 11, 8)), [])                         # Sun
 
 
 class SplitTests(unittest.TestCase):
     def test_even_and_odd(self):
-        self.assertEqual(split_shortfall(14, [STORE_COOP, STORE_GROCERY_DEMO]), {STORE_COOP: 7, STORE_GROCERY_DEMO: 7})
-        self.assertEqual(split_shortfall(1, [STORE_COOP, STORE_GROCERY_DEMO]), {STORE_COOP: 1, STORE_GROCERY_DEMO: 0})
+        self.assertEqual(split_shortfall(14, [STORE_PANTRY_DEMO, STORE_GROCERY_DEMO]), {STORE_PANTRY_DEMO: 7, STORE_GROCERY_DEMO: 7})
+        self.assertEqual(split_shortfall(1, [STORE_PANTRY_DEMO, STORE_GROCERY_DEMO]), {STORE_PANTRY_DEMO: 1, STORE_GROCERY_DEMO: 0})
         self.assertEqual(split_shortfall(23, [STORE_MARKET_DEMO, STORE_GROCERY_DEMO]), {STORE_MARKET_DEMO: 12, STORE_GROCERY_DEMO: 11})
-        self.assertEqual(split_shortfall(13, [STORE_COOP]), {STORE_COOP: 13})
+        self.assertEqual(split_shortfall(13, [STORE_PANTRY_DEMO]), {STORE_PANTRY_DEMO: 13})
         self.assertEqual(split_shortfall(5, []), {})
 
 
 class PlanWeek45Tests(unittest.TestCase):
-    """Week 45 columns from the screenshot — none balanced yet."""
+    """Week 45 columns from the screenshot — none balanced yet. Store days
+    follow the 2027-01-01 balancer schedule (Mon/Thu Market Demo + GROCERY DEMO, Tue/Fri GROCERY DEMO + Pantry Demo)."""
 
-    def test_mon_nov2_34_needs_14_coop_grocery_demo(self):
+    def test_mon_nov2_34_needs_14_market_demo_grocery_demo(self):
         plan = plan_balance(rows([12, 12, 4, 6]), date(2026, 11, 2))
         self.assertEqual(plan.total_fo, 34)
         self.assertEqual(plan.shortfall, 14)
         self.assertEqual(plan.status, 'ok')
         self.assertEqual([(w.store_id, w.delta, w.new_adj) for w in plan.writes],
-                         [(STORE_COOP, 7, 7), (STORE_GROCERY_DEMO, 7, 7)])
+                         [(STORE_MARKET_DEMO, 7, 7), (STORE_GROCERY_DEMO, 7, 7)])
         self.assertEqual(plan.trays_after, 2)
 
     def test_tue_nov3_market_demo_so24_plus_burger_joint4_needs_20(self):
         plan = plan_balance(rows([0, 0, 4, 0], market_demo=(24, 0, 24, True)), date(2026, 11, 3))
         self.assertEqual(plan.total_fo, 28)
         self.assertEqual(plan.shortfall, 20)
+        # Tuesday: Market Demo is not a filler; its S.O. 24 is base demand, nothing removable -> add
         self.assertEqual([(w.store_id, w.delta) for w in plan.writes],
-                         [(STORE_MARKET_DEMO, 10), (STORE_GROCERY_DEMO, 10)])
+                         [(STORE_GROCERY_DEMO, 10), (STORE_PANTRY_DEMO, 10)])
 
-    def test_thu_nov5_23_needs_1_goes_to_coop(self):
+    def test_thu_nov5_23_needs_1_goes_to_market_demo(self):
         plan = plan_balance(rows([0, 12, 6, 5]), date(2026, 11, 5))
         self.assertEqual(plan.shortfall, 1)
-        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_COOP, 1)])
+        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_MARKET_DEMO, 1)])
 
-    def test_fri_nov6_12_needs_12_market_demo_grocery_demo(self):
+    def test_fri_nov6_12_needs_12_grocery_demo_pantry_demo(self):
         plan = plan_balance(rows([12, 0, 0, 0]), date(2026, 11, 6))
         self.assertEqual([(w.store_id, w.delta) for w in plan.writes],
-                         [(STORE_MARKET_DEMO, 6), (STORE_GROCERY_DEMO, 6)])
+                         [(STORE_GROCERY_DEMO, 6), (STORE_PANTRY_DEMO, 6)])
 
-    def test_sat_nov7_11_needs_13_coop_only(self):
+    def test_sat_nov7_11_needs_13_pantry_demo_only(self):
         plan = plan_balance(rows([0, 0, 6, 5]), date(2026, 11, 7))
-        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_COOP, 13)])
+        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_PANTRY_DEMO, 13)])
 
 
 class PlanEdgeTests(unittest.TestCase):
@@ -107,7 +110,7 @@ class PlanEdgeTests(unittest.TestCase):
         plan = plan_balance(rows([12, 12, 4, 6], grocery_demo=(0, 3, 3, True)), date(2026, 11, 2))
         self.assertEqual(plan.shortfall, 11)
         self.assertEqual([(w.store_id, w.current_adj, w.new_adj) for w in plan.writes],
-                         [(STORE_COOP, 0, 6), (STORE_GROCERY_DEMO, 3, 8)])
+                         [(STORE_MARKET_DEMO, 0, 6), (STORE_GROCERY_DEMO, 3, 8)])
 
     def test_negative_adj_is_reflected_in_fo_not_double_counted(self):
         # Eastfield S.O. 12 / ADJ -12 / F.O. 0 — F.O. is what counts
@@ -123,7 +126,7 @@ class PlanEdgeTests(unittest.TestCase):
         self.assertEqual(plan.writes, [])
 
     def test_locked_priority_store_drops_to_partner(self):
-        plan = plan_balance(rows([12, 12, 4, 6], coop=(0, 0, 0, False)), date(2026, 11, 2))
+        plan = plan_balance(rows([12, 12, 4, 6], market_demo=(0, 0, 0, False)), date(2026, 11, 2))
         self.assertEqual(plan.status, 'ok')
         self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_GROCERY_DEMO, 14)])
         self.assertTrue(any('locked' in n for n in plan.notes))
@@ -139,7 +142,7 @@ class PlanEdgeTests(unittest.TestCase):
         self.assertEqual(plan.total_fo, 34)
         self.assertEqual(plan.shortfall, 14)
         self.assertTrue(any('Grand Totals' in n for n in plan.notes))
-        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_COOP, 7), (STORE_GROCERY_DEMO, 7)])
+        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_MARKET_DEMO, 7), (STORE_GROCERY_DEMO, 7)])
 
     def test_grand_totals_matching_rows_adds_no_note(self):
         plan = plan_balance(rows([12, 12, 4, 6]), date(2026, 11, 2), total_fo_override=34)
@@ -175,25 +178,26 @@ class GrandTotalsAlignmentTests(unittest.TestCase):
 
 class BagelFillerTests(unittest.TestCase):
     """500109/500110 (TF 12): absorb the Market Demo MLP's half-tray remainders on
-    Market Demo' delivery days. Mon/Thu -> Co-op + GROCERY DEMO, Tue/Fri -> GROCERY DEMO + Value Foods Demo,
-    nothing on Wed/Sat/Sun. Market Demo itself is never touched."""
+    Mon/Tue/Thu/Fri. Since 2027-01-01: Mon/Thu -> GROCERY DEMO only, Tue/Fri -> three-way
+    Pantry Demo / GROCERY DEMO / Value Foods Demo (odd pieces in that order); nothing on Wed/Sat/Sun. Market Demo itself is never touched."""
 
     def test_registration(self):
         for sku in ('500109', '500110'):
             self.assertEqual(PRODUCT_TRAY_FACTORS[sku], 12)
             self.assertEqual(PRODUCT_FILLER_EXCLUDE[sku], (STORE_MARKET_DEMO,))
-            self.assertEqual(filler_stores_for(sku), (STORE_COOP, STORE_GROCERY_DEMO, STORE_VALUE_FOODS_DEMO))
-        self.assertEqual(filler_stores_for('500201'), (STORE_MARKET_DEMO, STORE_GROCERY_DEMO, STORE_COOP))
-        self.assertEqual(filler_stores_for(None), (STORE_MARKET_DEMO, STORE_GROCERY_DEMO, STORE_COOP))
+            self.assertEqual(filler_stores_for(sku), (STORE_GROCERY_DEMO, STORE_PANTRY_DEMO, STORE_VALUE_FOODS_DEMO))
+        self.assertEqual(filler_stores_for('500201'), (STORE_MARKET_DEMO, STORE_GROCERY_DEMO, STORE_PANTRY_DEMO))
+        self.assertEqual(filler_stores_for(None), (STORE_MARKET_DEMO, STORE_GROCERY_DEMO, STORE_PANTRY_DEMO))
 
     def test_weekday_table(self):
-        self.assertEqual(eligible_stores(date(2026, 11, 2), '500109'), [STORE_COOP, STORE_GROCERY_DEMO])    # Mon
-        self.assertEqual(eligible_stores(date(2026, 11, 3), '500109'), [STORE_GROCERY_DEMO, STORE_VALUE_FOODS_DEMO])  # Tue
-        self.assertEqual(eligible_stores(date(2026, 11, 4), '500109'), [])                         # Wed
-        self.assertEqual(eligible_stores(date(2026, 11, 5), '500110'), [STORE_COOP, STORE_GROCERY_DEMO])    # Thu
-        self.assertEqual(eligible_stores(date(2026, 11, 6), '500110'), [STORE_GROCERY_DEMO, STORE_VALUE_FOODS_DEMO])  # Fri
-        self.assertEqual(eligible_stores(date(2026, 11, 7), '500110'), [])                         # Sat: not balanced
-        self.assertEqual(eligible_stores(date(2026, 11, 3)), [STORE_MARKET_DEMO, STORE_GROCERY_DEMO])            # default untouched
+        tue_fri = [STORE_PANTRY_DEMO, STORE_GROCERY_DEMO, STORE_VALUE_FOODS_DEMO]   # odd pieces: Pantry Demo, GROCERY DEMO, Value Foods Demo last
+        self.assertEqual(eligible_stores(date(2026, 11, 2), '500109'), [STORE_GROCERY_DEMO])    # Mon
+        self.assertEqual(eligible_stores(date(2026, 11, 3), '500109'), tue_fri)        # Tue
+        self.assertEqual(eligible_stores(date(2026, 11, 4), '500109'), [])             # Wed
+        self.assertEqual(eligible_stores(date(2026, 11, 5), '500110'), [STORE_GROCERY_DEMO])    # Thu
+        self.assertEqual(eligible_stores(date(2026, 11, 6), '500110'), tue_fri)        # Fri
+        self.assertEqual(eligible_stores(date(2026, 11, 7), '500110'), [])             # Sat: not balanced
+        self.assertEqual(eligible_stores(date(2026, 11, 3)), [STORE_GROCERY_DEMO, STORE_PANTRY_DEMO])  # default table is separate
 
     def test_expected_target_bagels_lock_4_days_out(self):
         # bagels: column locks at noon 4 days before delivery (Beelink journal 2026-11-06)
@@ -207,40 +211,53 @@ class BagelFillerTests(unittest.TestCase):
         self.assertEqual(expected_target_date(date(2026, 11, 11), 3), date(2026, 11, 14))            # Wed -> Sat
         self.assertEqual(expected_target_date(date(2026, 11, 13), 3, '500201'), date(2026, 11, 16))  # Fri -> Mon
 
-    def test_tuesday_splits_grocery_demo_and_value_foods_demo_evenly(self):
-        # Market Demo 18 + GROCERY DEMO 6 + Value Foods Demo 0 = 24 -> nothing; Market Demo 18 alone = 18 -> shortfall 6 -> 3 + 3
+    def test_tuesday_splits_grocery_demo_pantry_demo_value_foods_demo_evenly(self):
+        # Market Demo 18 alone = 18 -> shortfall 6 -> 2 + 2 + 2
         plan = plan_balance(rows([0, 0, 0, 0], market_demo=(0, 18, 18, True), value_foods_demo=(0, 0, 0, True)),
                             date(2026, 11, 3), tray_factor=12, sku='500109')
         self.assertEqual(plan.status, 'ok'); self.assertEqual(plan.action, 'add')
-        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_GROCERY_DEMO: 3, STORE_VALUE_FOODS_DEMO: 3})
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_GROCERY_DEMO: 2, STORE_PANTRY_DEMO: 2, STORE_VALUE_FOODS_DEMO: 2})
         self.assertNotIn(STORE_MARKET_DEMO, {w.store_id for w in plan.writes})
 
-    def test_monday_splits_coop_and_grocery_demo_evenly(self):
-        plan = plan_balance(rows([0, 0, 0, 0], market_demo=(0, 6, 6, True)), date(2026, 11, 2), tray_factor=12, sku='500110')
-        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_COOP: 3, STORE_GROCERY_DEMO: 3})
+    def test_monday_and_thursday_go_to_grocery_demo_only(self):
+        for day in (date(2026, 11, 2), date(2026, 11, 5)):
+            plan = plan_balance(rows([0, 0, 0, 0], market_demo=(0, 6, 6, True), value_foods_demo=(0, 0, 0, True)),
+                                day, tray_factor=12, sku='500110')
+            self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_GROCERY_DEMO: 6})
 
     def test_odd_remainder_goes_to_first_priority(self):
-        # total 19 -> shortfall 5 -> Co-op 3, GROCERY DEMO 2 on a Monday
-        plan = plan_balance(rows([0, 0, 0, 0], market_demo=(0, 18, 18, True), grocery_demo=(0, 1, 1, True)),
-                            date(2026, 11, 2), tray_factor=12, sku='500109')
-        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_COOP: 3, STORE_GROCERY_DEMO: 2})
+        # total 19 -> shortfall 5 -> Pantry Demo 2, GROCERY DEMO 2, Value Foods Demo 1 on a Tuesday
+        plan = plan_balance(rows([0, 0, 0, 0], market_demo=(0, 18, 18, True), grocery_demo=(0, 1, 1, True), value_foods_demo=(0, 0, 0, True)),
+                            date(2026, 11, 3), tray_factor=12, sku='500109')
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_GROCERY_DEMO: 2, STORE_PANTRY_DEMO: 2, STORE_VALUE_FOODS_DEMO: 1})
+
+    def test_uneven_three_way_split_favours_pantry_demo_then_grocery_demo_value_foods_demo_last(self):
+        def fri(market_demo_adj):
+            plan = plan_balance(rows([0, 0, 0, 0], market_demo=(0, market_demo_adj, market_demo_adj, True), value_foods_demo=(0, 0, 0, True)),
+                                date(2026, 11, 6), tray_factor=12, sku='500110')
+            return {w.store_id: w.delta for w in plan.writes}
+        self.assertEqual(fri(6), {STORE_PANTRY_DEMO: 2, STORE_GROCERY_DEMO: 2, STORE_VALUE_FOODS_DEMO: 2})    # 6 -> even
+        self.assertEqual(fri(8), {STORE_PANTRY_DEMO: 2, STORE_GROCERY_DEMO: 1, STORE_VALUE_FOODS_DEMO: 1})    # 4 -> Pantry Demo gets the extra
+        self.assertEqual(fri(7), {STORE_PANTRY_DEMO: 2, STORE_GROCERY_DEMO: 2, STORE_VALUE_FOODS_DEMO: 1})    # 5 -> Value Foods Demo gets least
+        self.assertEqual(fri(10), {STORE_PANTRY_DEMO: 1, STORE_GROCERY_DEMO: 1})                    # 2 -> Value Foods Demo gets none
+        self.assertEqual(fri(11), {STORE_PANTRY_DEMO: 1})                                  # 1 -> Pantry Demo only
 
     def test_subtract_rule_never_drains_market_demo(self):
-        # total 29 -> shortfall 7 > 6 -> remove 5 from GROCERY DEMO/Co-op only, even though Market Demo holds 18
-        plan = plan_balance(rows([0, 0, 0, 0], market_demo=(0, 18, 18, True), grocery_demo=(0, 6, 6, True), coop=(0, 5, 5, True)),
+        # total 29 -> shortfall 7 > 6 -> remove 5 from GROCERY DEMO/Pantry Demo only, even though Market Demo holds 18
+        plan = plan_balance(rows([0, 0, 0, 0], market_demo=(0, 18, 18, True), grocery_demo=(0, 6, 6, True), pantry_demo=(0, 5, 5, True)),
                             date(2026, 11, 2), tray_factor=12, sku='500110')
         self.assertEqual(plan.action, 'subtract')
         self.assertNotIn(STORE_MARKET_DEMO, {w.store_id for w in plan.writes})
         self.assertEqual(sum(w.delta for w in plan.writes), -5)
 
     def test_saturday_not_balanced_for_bagels(self):
-        plan = plan_balance(rows([0, 0, 0, 0], coop=(0, 7, 7, True)), date(2026, 11, 7), tray_factor=12, sku='500109')
+        plan = plan_balance(rows([0, 0, 0, 0], pantry_demo=(0, 7, 7, True)), date(2026, 11, 7), tray_factor=12, sku='500109')
         self.assertEqual(plan.status, 'no_eligible_store'); self.assertEqual(plan.writes, [])
-        plan = plan_balance(rows([0, 0, 0, 0], coop=(0, 7, 7, True)), date(2026, 11, 7), tray_factor=9)  # tortilla default: Sat ok
+        plan = plan_balance(rows([0, 0, 0, 0], pantry_demo=(0, 7, 7, True)), date(2026, 11, 7), tray_factor=9)  # tortilla default: Sat ok
         self.assertEqual(plan.status, 'ok')
 
-    def test_non_bagel_products_unchanged(self):
-        plan = plan_balance(rows([0, 0, 4, 0], market_demo=(24, 0, 24, True)), date(2026, 11, 3))
+    def test_non_bagel_products_still_use_market_demo(self):
+        plan = plan_balance(rows([0, 0, 4, 0], market_demo=(24, 0, 24, True)), date(2026, 11, 2))   # Monday
         self.assertEqual(plan.status, 'ok')
         self.assertIn(STORE_MARKET_DEMO, {w.store_id for w in plan.writes})
 
@@ -268,19 +285,19 @@ class TrayFactor9Tests(unittest.TestCase):
         self.assertEqual(compute_shortfall(18, 9), 0)
         self.assertEqual(compute_shortfall(1, 9), 8)
 
-    def test_thu_tf9_odd_split_goes_to_coop(self):
+    def test_thu_tf9_odd_split_goes_to_market_demo(self):
         plan = plan_balance(rows([4, 3, 2, 1]), date(2026, 11, 5), tray_factor=9)   # total 10 -> need 8
         self.assertEqual(plan.shortfall, 8)
-        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_COOP, 4), (STORE_GROCERY_DEMO, 4)])
+        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_MARKET_DEMO, 4), (STORE_GROCERY_DEMO, 4)])
         plan = plan_balance(rows([4, 3, 2, 0]), date(2026, 11, 5), tray_factor=9)   # total 9 -> 0
         self.assertEqual(plan.status, 'nothing_to_do')
         plan = plan_balance(rows([4, 3, 2, 2]), date(2026, 11, 5), tray_factor=9)   # total 11 -> need 7
-        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_COOP, 4), (STORE_GROCERY_DEMO, 3)])
+        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_MARKET_DEMO, 4), (STORE_GROCERY_DEMO, 3)])
 
     def test_tue_tf9_with_grand_total(self):
         plan = plan_balance(rows([0, 0, 0, 0]), date(2026, 11, 3), tray_factor=9, total_fo_override=20)
         self.assertEqual(plan.shortfall, 7)
-        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_MARKET_DEMO, 4), (STORE_GROCERY_DEMO, 3)])
+        self.assertEqual([(w.store_id, w.delta) for w in plan.writes], [(STORE_GROCERY_DEMO, 4), (STORE_PANTRY_DEMO, 3)])
         self.assertEqual(plan.trays_after, 3)
 
 
@@ -292,62 +309,49 @@ class SubtractRuleTests(unittest.TestCase):
         self.assertEqual(subtract_threshold(9), 4)
 
     def test_live_case_49_removes_1_from_grocery_demo(self):
-        # 2026-10-25 23:55 run: Co-op 12 / GROCERY DEMO 5 filler, Burger Joint 24, Market Demo 8 -> 49 -> shortfall 23
+        # 2026-10-25 23:55 run: Pantry Demo 12 / GROCERY DEMO 5 filler, Burger Joint 24, Market Demo 8 -> 49 -> shortfall 23
         plan = plan_balance(rows([1, 12, 6, 5], market_demo=(0, 8, 8, True), grocery_demo=(0, 5, 5, True),
-                                 coop=(0, 12, 12, True)), date(2026, 10, 29))
+                                 pantry_demo=(0, 12, 12, True)), date(2026, 10, 29))
         self.assertEqual(plan.total_fo, 49)
         self.assertEqual((plan.shortfall, plan.excess, plan.action), (23, 1, 'subtract'))
         self.assertEqual([(w.store_id, w.delta, w.new_adj) for w in plan.writes], [(STORE_GROCERY_DEMO, -1, 4)])
         self.assertEqual(plan.trays_after, 2)
 
     def test_exactly_half_tray_still_adds(self):
-        plan = plan_balance(rows([12, 0, 0, 0], coop=(0, 12, 12, True)), date(2026, 10, 29))  # 24 -> 0
+        plan = plan_balance(rows([12, 0, 0, 0], pantry_demo=(0, 12, 12, True)), date(2026, 10, 29))  # 24 -> 0
         self.assertEqual(plan.status, 'nothing_to_do')
-        plan = plan_balance(rows([12, 0, 0, 0], coop=(0, 24, 24, True)), date(2026, 10, 29))  # 36 -> shortfall 12
+        plan = plan_balance(rows([12, 0, 0, 0], pantry_demo=(0, 24, 24, True)), date(2026, 10, 29))  # 36 -> shortfall 12
         self.assertEqual((plan.shortfall, plan.action), (12, 'add'))
 
     def test_even_removal_remainder_from_lowest_priority(self):
-        # Thu, excess 5 with Co-op 3 / GROCERY DEMO 2 -> GROCERY DEMO (lowest) takes the odd piece: Co-op 2, GROCERY DEMO 3? capped at 2
-        plan = plan_balance(rows([4, 0, 0, 0], coop=(0, 10, 10, True), grocery_demo=(0, 10, 10, True)),
+        # Thu, excess 5 split over Market Demo + GROCERY DEMO -> GROCERY DEMO (lowest priority) takes the odd piece
+        plan = plan_balance(rows([4, 0, 0, 0], market_demo=(0, 10, 10, True), grocery_demo=(0, 10, 10, True)),
                             date(2026, 10, 29))   # 24 -> 0
         self.assertEqual(plan.status, 'nothing_to_do')
-        plan = plan_balance(rows([9, 0, 0, 0], coop=(0, 10, 10, True), grocery_demo=(0, 10, 10, True)),
+        plan = plan_balance(rows([9, 0, 0, 0], market_demo=(0, 10, 10, True), grocery_demo=(0, 10, 10, True)),
                             date(2026, 10, 29))   # 29 -> shortfall 19, excess 5
         self.assertEqual(plan.action, 'subtract')
-        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_COOP: -2, STORE_GROCERY_DEMO: -3})
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_MARKET_DEMO: -2, STORE_GROCERY_DEMO: -3})
 
-    def test_cap_then_spill_to_market_demo_on_thursday(self):
-        # excess 6: Co-op 3 + GROCERY DEMO 2 = 5 removable among eligible; Market Demo holds 8 filler -> spill 1
-        plan = plan_balance(rows([0, 12, 6, 5], market_demo=(0, 8, 8, True), grocery_demo=(0, 2, 2, True),
-                                 coop=(0, 3, 3, True)), date(2026, 10, 29))   # 36 + ... = 23+13=36? recompute
-        # total = 23 + 8 + 2 + 3 = 36 -> shortfall 12 -> add (boundary). Push total to 42: Market Demo 14.
-        plan = plan_balance(rows([0, 12, 6, 5], market_demo=(0, 14, 14, True), grocery_demo=(0, 2, 2, True),
-                                 coop=(0, 3, 3, True)), date(2026, 10, 29))   # 42 -> shortfall 6 -> add
-        self.assertEqual(plan.action, 'add')
-        plan = plan_balance(rows([0, 12, 6, 5], market_demo=(0, 8, 8, True), grocery_demo=(0, 2, 2, True),
-                                 coop=(0, 3, 3, True), ), date(2026, 10, 29))
-        self.assertEqual(plan.total_fo, 36)
-        plan = plan_balance(rows([6, 12, 6, 5], market_demo=(0, 8, 8, True), grocery_demo=(0, 2, 2, True),
-                                 coop=(0, 3, 3, True)), date(2026, 10, 29))   # 42 -> shortfall 6 -> add
-        self.assertEqual(plan.action, 'add')
-        plan = plan_balance(rows([0, 12, 6, 5], market_demo=(0, 8, 8, True), grocery_demo=(0, 2, 2, True),
-                                 coop=(0, 3, 3, True)), date(2026, 10, 29))
-        plan = plan_balance(rows([3, 12, 6, 5], market_demo=(0, 8, 8, True), grocery_demo=(0, 2, 2, True),
-                                 coop=(0, 3, 3, True)), date(2026, 10, 29))   # 39 -> shortfall 9 -> add
-        self.assertEqual(plan.action, 'add')
-        plan = plan_balance(rows([0, 12, 6, 5], market_demo=(0, 8, 8, True), grocery_demo=(0, 2, 2, True),
-                                 coop=(0, 3, 3, True)), date(2026, 10, 29))
-        # 30 pieces: Burger Joint 23 - make Burger Joint 17 so total = 17+8+2+3 = 30 -> shortfall 18, excess 6
-        plan = plan_balance(rows([0, 6, 6, 5], market_demo=(0, 8, 8, True), grocery_demo=(0, 2, 2, True),
-                                 coop=(0, 3, 3, True)), date(2026, 10, 29))
+    def test_cap_then_spill_to_pantry_demo_on_thursday(self):
+        # Thursday fillers are Market Demo + GROCERY DEMO; Pantry Demo (not delivering) only gives up filler as a spill-over.
+        def thu(burger_joint, pantry_demo_adj=8):
+            return plan_balance(rows(burger_joint, market_demo=(0, 3, 3, True), grocery_demo=(0, 2, 2, True),
+                                     pantry_demo=(0, pantry_demo_adj, pantry_demo_adj, True)), date(2026, 10, 29))
+        self.assertEqual(thu([0, 12, 6, 5]).total_fo, 36)                  # shortfall 12 = half a tray -> add
+        self.assertEqual(thu([0, 12, 6, 5]).action, 'add')
+        self.assertEqual(thu([0, 12, 6, 5], pantry_demo_adj=14).action, 'add')    # 42 -> shortfall 6
+        self.assertEqual(thu([3, 12, 6, 5]).action, 'add')                 # 39 -> shortfall 9
+        # 30 pieces: Burger Joint 17 + 3 + 2 + 8 -> shortfall 18, excess 6; Market Demo 3 + GROCERY DEMO 2 = 5 removable -> spill 1
+        plan = thu([0, 6, 6, 5])
         self.assertEqual((plan.total_fo, plan.shortfall, plan.excess, plan.action), (30, 18, 6, 'subtract'))
-        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_COOP: -3, STORE_GROCERY_DEMO: -2, STORE_MARKET_DEMO: -1})
-        self.assertTrue(any('spilled to Market Demo' in n for n in plan.notes))
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_MARKET_DEMO: -3, STORE_GROCERY_DEMO: -2, STORE_PANTRY_DEMO: -1})
+        self.assertTrue(any('spilled to Pantry Demo' in n for n in plan.notes))
 
     def test_not_enough_filler_falls_back_to_add(self):
-        plan = plan_balance(rows([12, 12, 4, 6], coop=(0, 1, 1, True)), date(2026, 11, 2))  # 35 -> shortfall 13
+        plan = plan_balance(rows([12, 12, 4, 6], pantry_demo=(0, 1, 1, True)), date(2026, 11, 2))  # 35 -> shortfall 13
         self.assertEqual((plan.shortfall, plan.excess, plan.action), (13, 11, 'add'))
-        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_COOP: 7, STORE_GROCERY_DEMO: 6})
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_MARKET_DEMO: 7, STORE_GROCERY_DEMO: 6})
         self.assertTrue(any('adding instead' in n for n in plan.notes))
 
     def test_never_cuts_so_or_negative_adj(self):
@@ -358,10 +362,10 @@ class SubtractRuleTests(unittest.TestCase):
         self.assertEqual(plan.action, 'add')
 
     def test_tf9_shortfall_5_subtracts_4(self):
-        plan = plan_balance(rows([3, 2, 2, 0], market_demo=(6, 0, 6, True), coop=(0, 3, 3, True), grocery_demo=(0, 2, 2, True)),
+        plan = plan_balance(rows([3, 2, 2, 0], market_demo=(6, 0, 6, True), pantry_demo=(0, 3, 3, True), grocery_demo=(0, 2, 2, True)),
                             date(2026, 10, 29), tray_factor=9)   # 18 -> 0
         self.assertEqual(plan.status, 'nothing_to_do')
-        plan = plan_balance(rows([3, 2, 2, 0], market_demo=(6, 0, 6, True), coop=(0, 4, 4, True), grocery_demo=(0, 2, 2, True)),
+        plan = plan_balance(rows([3, 2, 2, 0], market_demo=(6, 0, 6, True), pantry_demo=(0, 4, 4, True), grocery_demo=(0, 2, 2, True)),
                             date(2026, 10, 29), tray_factor=9)   # 19 -> shortfall 8, excess 1
         self.assertEqual((plan.action, {w.store_id: w.delta for w in plan.writes}), ('subtract', {STORE_GROCERY_DEMO: -1}))
 
@@ -381,8 +385,57 @@ class SubtractRuleTests(unittest.TestCase):
         self.assertEqual(expected_target_date(date(2026, 11, 1), 2), date(2026, 11, 3))  # lead 2: Sun -> Tue
 
     def test_allocate_removal_direct(self):
-        self.assertEqual(allocate_removal(0, [STORE_COOP], [], {STORE_COOP: 5}), {})
-        self.assertEqual(allocate_removal(3, [STORE_COOP, STORE_GROCERY_DEMO], [], {STORE_COOP: 1, STORE_GROCERY_DEMO: 1}), {})
-        self.assertEqual(allocate_removal(4, [STORE_COOP, STORE_GROCERY_DEMO], [STORE_MARKET_DEMO],
-                                          {STORE_COOP: 1, STORE_GROCERY_DEMO: 1, STORE_MARKET_DEMO: 5}),
-                         {STORE_COOP: 1, STORE_GROCERY_DEMO: 1, STORE_MARKET_DEMO: 2})
+        self.assertEqual(allocate_removal(0, [STORE_PANTRY_DEMO], [], {STORE_PANTRY_DEMO: 5}), {})
+        self.assertEqual(allocate_removal(3, [STORE_PANTRY_DEMO, STORE_GROCERY_DEMO], [], {STORE_PANTRY_DEMO: 1, STORE_GROCERY_DEMO: 1}), {})
+        self.assertEqual(allocate_removal(4, [STORE_PANTRY_DEMO, STORE_GROCERY_DEMO], [STORE_MARKET_DEMO],
+                                          {STORE_PANTRY_DEMO: 1, STORE_GROCERY_DEMO: 1, STORE_MARKET_DEMO: 5}),
+                         {STORE_PANTRY_DEMO: 1, STORE_GROCERY_DEMO: 1, STORE_MARKET_DEMO: 2})
+
+
+class OperatorPinTests(unittest.TestCase):
+    """A pinned store is never written; the other day-eligible stores balance the total."""
+
+    def test_monday_pinned_market_demo_falls_back_to_grocery_demo(self):
+        # Mon default split is Market Demo + GROCERY DEMO (6 + 6); with Market Demo pinned GROCERY DEMO takes all 12
+        plan = plan_balance(rows([12, 0, 0, 0]), date(2026, 11, 2), pinned_stores=[STORE_MARKET_DEMO])
+        self.assertEqual(plan.status, 'ok')
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_GROCERY_DEMO: 12})
+        self.assertTrue(any('pinned' in n for n in plan.notes))
+
+    def test_pinned_market_demo_pieces_still_count_in_the_total(self):
+        # Market Demo pinned at 10 + Burger Joint 4 = 14 -> shortfall 10, all on GROCERY DEMO
+        plan = plan_balance(rows([0, 0, 4, 0], market_demo=(0, 10, 10, True)), date(2026, 11, 5),
+                            pinned_stores=[STORE_MARKET_DEMO])
+        self.assertEqual(plan.total_fo, 14)
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_GROCERY_DEMO: 10})
+
+    def test_subtract_rule_never_drains_a_pinned_store(self):
+        # Mon, total 29 -> shortfall 19 > 12 -> remove 5. Market Demo holds 20 filler but is pinned.
+        rs = rows([0, 0, 4, 0], market_demo=(0, 20, 20, True), grocery_demo=(0, 5, 5, True))
+        plan = plan_balance(rs, date(2026, 11, 2), pinned_stores=[STORE_MARKET_DEMO])
+        self.assertEqual(plan.action, 'subtract')
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_GROCERY_DEMO: -5})
+        # Tue (Market Demo is only a spill-over store): unpinned it gives up 1, pinned it gives up nothing
+        rs = rows([0, 0, 0, 0], market_demo=(0, 25, 25, True), grocery_demo=(0, 2, 2, True), pantry_demo=(0, 2, 2, True))   # 29
+        free = plan_balance(rs, date(2026, 11, 3))
+        self.assertEqual({w.store_id: w.delta for w in free.writes}, {STORE_GROCERY_DEMO: -2, STORE_PANTRY_DEMO: -2, STORE_MARKET_DEMO: -1})
+        plan = plan_balance(rs, date(2026, 11, 3), pinned_stores=[STORE_MARKET_DEMO])
+        self.assertNotIn(STORE_MARKET_DEMO, {w.store_id for w in plan.writes})
+        self.assertEqual(plan.action, 'add')                       # only 4 removable without Market Demo
+        self.assertEqual(sum(w.delta for w in plan.writes), 19)
+
+    def test_tuesday_add_is_unaffected_by_a_market_demo_pin(self):
+        base = plan_balance(rows([12, 12, 4, 6]), date(2026, 11, 3))
+        pinned = plan_balance(rows([12, 12, 4, 6]), date(2026, 11, 3), pinned_stores=[STORE_MARKET_DEMO])
+        self.assertEqual([(w.store_id, w.delta) for w in base.writes], [(STORE_GROCERY_DEMO, 7), (STORE_PANTRY_DEMO, 7)])
+        self.assertEqual([(w.store_id, w.delta) for w in base.writes],
+                         [(w.store_id, w.delta) for w in pinned.writes])
+
+    def test_fallback_store_locked_writes_nothing(self):
+        plan = plan_balance(rows([12, 0, 0, 0], grocery_demo=(0, 0, 0, False)), date(2026, 11, 2),
+                            pinned_stores=[STORE_MARKET_DEMO])
+        self.assertEqual(plan.status, 'no_eligible_store'); self.assertEqual(plan.writes, [])
+
+    def test_no_pins_is_the_unpinned_behaviour(self):
+        plan = plan_balance(rows([12, 0, 0, 0]), date(2026, 11, 2), pinned_stores=[])
+        self.assertEqual({w.store_id: w.delta for w in plan.writes}, {STORE_MARKET_DEMO: 6, STORE_GROCERY_DEMO: 6})

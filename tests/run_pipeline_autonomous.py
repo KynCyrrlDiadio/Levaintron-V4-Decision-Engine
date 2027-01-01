@@ -31,6 +31,7 @@ from Application_env.ai_orchestrator.mlp_inventory_bridge import MLPInventoryBri
 from Application_env.ai_orchestrator.returns_invoice_parser import ReturnsInvoiceParser
 from Application_env.ai_orchestrator.pipeline_notifier import send_pipeline_summary, send_email
 from Application_env.ai_orchestrator.mlp_kill_switch import get_disabled_products
+from Application_env.ai_orchestrator import order_pins
 
 STORE_ID = '70012004'
 HUB_STORE_ID = '70012004'
@@ -248,6 +249,22 @@ def create_delivery_tokens_for_verified_orders(decisions):
     if tokens_created > 0:
         logger.info(f"  Total delivery tokens created: {tokens_created}")
     return tokens_created
+
+
+def load_operator_pins(product_id):
+    """Active operator pins for this product at this store as {date_str: qty}.
+
+    Returns None when the order_pins table cannot be read. The caller must then
+    leave the product's grid alone: every adjustable cell is rewritten each run,
+    so running blind could overwrite a delivery the operator cancelled or fixed.
+    """
+    try:
+        rows = order_pins.get_pins(product_id=product_id, store_id=STORE_ID)
+        return {str(r['delivery_date'])[:10]: int(r['quantity']) for r in rows}
+    except Exception as e:
+        logger.error(f"Operator pins could not be read for {product_id} "
+                     f"({type(e).__name__}: {e})")
+        return None
 
 
 def _in_submit_blackout(now=None):
@@ -693,6 +710,10 @@ def run_product_autonomous(scraper, bridge, product_id, dry_run=False, force_ext
         sync_delivery_tokens_from_hub(product_id, pipeline_data.get('delivered_dates', []))
         run_pre_pipeline_maintenance(product_id)
         logger.info(f"[KILL SWITCH] {product_id}: no MLP decisions, no S.O./ADJ writes — grid left as-is")
+        killed_pins = load_operator_pins(product_id)
+        if killed_pins:
+            logger.warning(f"[KILL SWITCH] {product_id} has operator pins {killed_pins} that are NOT "
+                           f"being written — the kill switch stops every HUB write for this product")
         return {
             'success': True,
             'mlp_disabled': True,
@@ -702,6 +723,15 @@ def run_product_autonomous(scraper, bridge, product_id, dry_run=False, force_ext
             'skipped': 0,
             'duration': round(time.time() - start_time, 1),
         }
+
+    # Operator pins — read before the browser moves so a failure costs nothing.
+    pins = load_operator_pins(product_id)
+    if pins is None:
+        logger.error(f"[PINS] {product_id}: skipping this product — no MLP decisions, no HUB writes, "
+                     f"grid left as-is (pins unreadable)")
+        return {'success': False, 'error': 'operator pins unreadable — product skipped, grid untouched'}
+    if pins:
+        logger.info(f"[PINS] {product_id}: operator pins {pins}")
 
     lead_time = PRODUCT_LEAD_TIMES.get(product_id, 3)
     today_dow = datetime.now().weekday()
@@ -767,12 +797,26 @@ def run_product_autonomous(scraper, bridge, product_id, dry_run=False, force_ext
         logger.info("No adjustable dates on valid delivery days — nothing to order")
         return {'success': True, 'decisions': [], 'written': 0, 'skipped': 0}
 
+    if pins:
+        open_dates = {d.get('date') for d in adjustable_dates}
+        for pin_date, pin_qty in sorted(pins.items()):
+            if pin_date in open_dates:
+                continue
+            if pin_date in locked_dates:
+                why = f"already locked on HUB at F.O. {locked_dates[pin_date].get('fo_value')}"
+            elif any(pin_date in s for s in skipped_days):
+                why = "not a delivery day for this store"
+            else:
+                why = "not an adjustable cell in the grid that was read (locked at 0, or outside this window)"
+            logger.warning(f"[PINS] {product_id}: pin {pin_date} = {pin_qty} NOT applied — {why}")
+
     logger.info(f"Running MLP v8.5 for {len(adjustable_dates)} dates...")
     decisions = bridge.get_multi_date_decisions(
         product_id=product_id,
         adjustable_dates=adjustable_dates,
         pipeline_incoming=pipeline_incoming,
         locked_pipeline_by_date=locked_dates,
+        pins=pins,
     )
 
     for d in decisions:
@@ -782,6 +826,8 @@ def run_product_autonomous(scraper, bridge, product_id, dry_run=False, force_ext
         conf = d.get('confidence', 0)
         method = d.get('method', '?')
         action = 'HOLD' if qty == 0 else f'ORDER {qty}'
+        if d.get('pinned'):
+            action = f"PIN {qty} (MLP wanted {d.get('mlp_unpinned_decision')})"
         inputs = d.get('inputs', {})
         wx_str = ''
         if inputs.get('weather_aware') and inputs.get('outdoor_score') is not None:

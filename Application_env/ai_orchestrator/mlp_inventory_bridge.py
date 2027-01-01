@@ -1776,7 +1776,8 @@ class MLPInventoryBridge:
     def get_multi_date_decisions(self, product_id: str,
                                   adjustable_dates: List[Dict],
                                   pipeline_incoming: int = 0,
-                                  locked_pipeline_by_date: Dict = None) -> List[Dict]:
+                                  locked_pipeline_by_date: Dict = None,
+                                  pins: Dict = None) -> List[Dict]:
         """
         Make per-date MLP decisions for all adjustable HUB dates.
         Projects stock forward for each date accounting for prior decisions
@@ -1789,7 +1790,14 @@ class MLPInventoryBridge:
         Used to credit pipeline arrivals to projected_stock by their delivery
         date and to subtract already-arrived pipeline from the per-target
         pipeline_incoming feature so days_eff doesn't double-count.
+
+        pins: {date_str: quantity} operator pins (order_pins table). On a pinned
+        date the MLP still runs so its own answer is logged, but the pinned
+        quantity is what gets written and what is credited to the shelf for the
+        dates after it — a cancelled date (0) leaves the later dates to
+        re-decide from the lower shelf, a pinned order lets them order less.
         """
+        pins = {str(k)[:10]: int(v) for k, v in (pins or {}).items()}
         inv = self.get_inferred_inventory(product_id)
         current_stock = inv['estimated_inventory']
 
@@ -1851,6 +1859,9 @@ class MLPInventoryBridge:
             decision['current_adj'] = current_adj
             decision['current_so'] = date_info.get('current_so', 0)
             decision['projected_stock_at_delivery'] = round(projected_stock, 1)
+            decision['pinned'] = False
+            if date_str in pins:
+                self._apply_pin(decision, pins[date_str])
             _written = int(decision.get('final_decision', decision.get('decision', 0)) or 0)
             if _written > 0:
                 arrivals.append((target_date, _written))
@@ -1863,6 +1874,29 @@ class MLPInventoryBridge:
             decisions.append(decision)
 
         return decisions
+
+    @staticmethod
+    def _apply_pin(decision: Dict, pin_qty: int) -> None:
+        """Replace a date's decision with the operator's pinned quantity, in
+        place. mlp_raw_decision is left alone (the model's own answer stays in
+        mlp_order_log); what the MLP + safety overrides would have written is
+        kept in mlp_unpinned_decision."""
+        pin_qty = max(0, int(pin_qty))
+        wanted = int(decision.get('final_decision', 0) or 0)
+        prior_reason = decision.get('override_reason')
+        tray_factor = decision.get('tray_factor') or 0
+        decision['mlp_unpinned_decision'] = wanted
+        decision['pinned'] = True
+        decision['pin_quantity'] = pin_qty
+        decision['final_decision'] = pin_qty
+        decision['total_units'] = pin_qty
+        decision['trays_needed'] = round(pin_qty / tray_factor, 2) if tray_factor > 0 else pin_qty
+        label = 'cancelled (0)' if pin_qty == 0 else f'{pin_qty} pcs'
+        reason = f"Operator pin: {label} — MLP wanted {wanted}"
+        if prior_reason:
+            reason += f" [{prior_reason}]"
+        decision['override_reason'] = reason
+        decision['reasoning'] = f"{reason}. {decision.get('reasoning') or ''}".strip()
 
     def _generate_reasoning(self, stock, sales, days_eff, decision, confidence,
                            pipeline=0, return_rate=0.0, product_id='500101'):

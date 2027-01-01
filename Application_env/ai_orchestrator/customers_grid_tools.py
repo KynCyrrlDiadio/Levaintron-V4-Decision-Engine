@@ -706,6 +706,40 @@ class CustomersGridScraper(OrderHubScraper):
         self._wait_for_overlays_gone(timeout=20, label='post-submit')
         return ok
 
+    @staticmethod
+    def _load_order_pins(sku: str):
+        """Active operator pins for this SKU as ({date: {hub_store_id}}, readable).
+        If the table cannot be read, readable is False and every pinnable store is
+        treated as pinned for this run: the balancer must never overwrite a cell
+        the operator fixed, so it falls back to the other filler stores."""
+        try:
+            try:
+                from .order_pins import pinned_hub_stores_by_date
+            except ImportError:  # bare-script execution
+                from order_pins import pinned_hub_stores_by_date
+            pins = pinned_hub_stores_by_date(sku)
+            for d, stores in sorted(pins.items()):
+                logger.info(f"{sku}: operator pin on {d} for "
+                            f"{[STORE_NAMES.get(s, s) for s in sorted(stores)]}")
+            return pins, True
+        except Exception as e:
+            logger.error(f"{sku}: order pins could not be read ({type(e).__name__}: {e}) — "
+                         f"treating every pinnable store as pinned for this run")
+            return {}, False
+
+    @staticmethod
+    def _pinned_stores_on(day, pins_by_date, pins_readable) -> set:
+        if not pins_readable:
+            try:
+                from .order_pins import INTERNAL_TO_HUB_STORE
+            except ImportError:
+                try:
+                    from order_pins import INTERNAL_TO_HUB_STORE
+                except ImportError:
+                    return {'70012004'}
+            return set(INTERNAL_TO_HUB_STORE.values())
+        return set(pins_by_date.get(day, ()))
+
     def balance_nearest_column(self, sku: str, tray_factor: int = None, lead_days: int = 3,
                                dry_run: bool = True, allow_any_nearest: bool = False,
                                submit: bool = True, strict_target: bool = False) -> dict:
@@ -731,6 +765,7 @@ class CustomersGridScraper(OrderHubScraper):
             grid = self.read_grid(sku)
             headers, blocks, today_pos = grid['headers'], grid['blocks'], grid['today_pos']
             fillers = filler_stores_for(sku)   # per-SKU exclusions (bagels: no Market Demo)
+            pins_by_date, pins_readable = self._load_order_pins(sku)
             missing = [s for s in fillers if s not in blocks]
             if missing:
                 result['error'] = f"filler rows missing from grid: {[STORE_NAMES[s] for s in missing]} (paging?)"
@@ -749,6 +784,8 @@ class CustomersGridScraper(OrderHubScraper):
                 if h_pos <= today_pos:
                     continue
                 for sid in eligible_stores(h['date'], sku):
+                    if sid in self._pinned_stores_on(h['date'], pins_by_date, pins_readable):
+                        continue    # operator pin — this store cannot balance the column
                     cells = blocks[sid]['cells'] if sid in blocks else []
                     if h_pos < len(cells) and cells[h_pos]['adjustable']:
                         cand.add(h_pos)
@@ -818,7 +855,11 @@ class CustomersGridScraper(OrderHubScraper):
                                    f'page size {getattr(self, "_page_size", 35)}) — column alignment suspect, '
                                    f'nothing written')
                 return result
-            plan = plan_balance(rows, target, tf, total_fo_override=grand, sku=sku)
+            pinned_here = self._pinned_stores_on(target, pins_by_date, pins_readable)
+            result['pinned_stores'] = sorted(pinned_here)
+            result['pins_readable'] = pins_readable
+            plan = plan_balance(rows, target, tf, total_fo_override=grand, sku=sku,
+                                pinned_stores=pinned_here)
             result['plan'] = plan.to_dict()
             result['tray_factor'] = tf
             result['status'] = plan.status

@@ -10,10 +10,18 @@ Problem (route 7001, SKU 500201 Mock up Tortillas, TF 24):
 
 Filler-store eligibility is decided by the TARGET DATE's weekday, and the
 order of the list is the priority for the odd piece when a split is uneven:
-  Mon / Thu  -> Co-op first, then GROCERY DEMO
-  Tue / Fri  -> Market Demo first, then GROCERY DEMO
-  Sat        -> Co-op only
+  Mon / Thu  -> Market Demo first, then GROCERY DEMO
+  Tue / Fri  -> GROCERY DEMO first, then Pantry Demo
+  Sat        -> Pantry Demo only
   Wed / Sun  -> nobody delivers; a non-zero shortfall is an anomaly, not a write
+(Balancer schedule change, user 2027-01-01. Until then it was Mon/Thu
+Pantry Demo + GROCERY DEMO and Tue/Fri Market Demo + GROCERY DEMO.)
+
+Operator pins (user, 2027-01-01): a store whose cell for the target date is
+pinned by the operator (order_pins table — Market Demo only today) is never added to
+and never drained. The column is still balanced to the Grand Totals tray
+multiple, on the remaining stores that deliver that weekday (GROCERY DEMO / Pantry Demo, plus
+Value Foods Demo for the bagels). The pinned store's pieces still count in the total.
 
 Big-shortfall rule (user, 2026-10-26): when the shortfall is MORE than half a
 tray (e.g. 23 of 24, or 5 of 9) the column sits just above a tray boundary, so
@@ -28,10 +36,10 @@ All quantities are raw pieces exactly as HUB displays them.
 
 from dataclasses import dataclass, field, asdict
 from datetime import date, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 __all__ = [
-    'STORE_MARKET_DEMO', 'STORE_GROCERY_DEMO', 'STORE_COOP', 'FILLER_STORES', 'BURGER_JOINT_STORES',
+    'STORE_MARKET_DEMO', 'STORE_GROCERY_DEMO', 'STORE_PANTRY_DEMO', 'FILLER_STORES', 'BURGER_JOINT_STORES',
     'FILLER_PRIORITY_BY_WEEKDAY', 'TRAY_FACTOR_DEFAULT', 'STORE_NAMES',
     'PRODUCT_TRAY_FACTORS', 'PRODUCT_NAMES', 'DEFAULT_PRODUCTS',
     'PRODUCT_FILLER_EXCLUDE', 'PRODUCT_FILLER_PRIORITY', 'filler_stores_for', 'STORE_VALUE_FOODS_DEMO',
@@ -63,7 +71,7 @@ DEFAULT_PRODUCTS = ['500201', '500202', '500203']
 
 STORE_MARKET_DEMO = '70012004'   # FICTIONAL MARKET DEMO 4
 STORE_GROCERY_DEMO = '70012001'      # FICTIONAL GROCERY DEMO 1
-STORE_COOP = '70012002'     # COOP (Demoville) — NOT Co-op #2 70013015
+STORE_PANTRY_DEMO = '70012002'     # PANTRY (Demoville) — NOT Pantry Demo #2 70013015
 STORE_VALUE_FOODS_DEMO = '70012003'    # FICTIONAL VALUE FOODS DEMO 3 (bagel filler, user-confirmed 2026-11-11; GR Value Foods Demo is 70012011)
 
 BURGER_JOINT_STORES = {
@@ -76,16 +84,16 @@ BURGER_JOINT_STORES = {
 STORE_NAMES = {
     STORE_MARKET_DEMO: 'Market Demo Demoville',
     STORE_GROCERY_DEMO: 'GROCERY DEMO Eastfield',
-    STORE_COOP: 'Co-op Demoville',
+    STORE_PANTRY_DEMO: 'Pantry Demo Demoville',
     STORE_VALUE_FOODS_DEMO: 'Value Foods Demo Eastfield',
     **BURGER_JOINT_STORES,
 }
 
-FILLER_STORES = (STORE_MARKET_DEMO, STORE_GROCERY_DEMO, STORE_COOP)
+FILLER_STORES = (STORE_MARKET_DEMO, STORE_GROCERY_DEMO, STORE_PANTRY_DEMO)
 
 # Stores that must NEVER be used as filler for a given SKU. The bagels' Market Demo
 # column is written by the MLP pipeline (half-tray classes), so the balancer
-# completes the tray on GROCERY DEMO / Co-op only and never adds to or removes from
+# completes the tray on GROCERY DEMO / Pantry Demo only and never adds to or removes from
 # Market Demo (user rule 2026-11-08 / 2026-11-11).
 PRODUCT_FILLER_EXCLUDE: Dict[str, tuple] = {
     '500109': (STORE_MARKET_DEMO,),
@@ -93,15 +101,17 @@ PRODUCT_FILLER_EXCLUDE: Dict[str, tuple] = {
 }
 
 # Per-SKU weekday → filler priority, overriding FILLER_PRIORITY_BY_WEEKDAY.
-# Bagels (user rule 2026-11-11): the balancer absorbs the Market Demo MLP's half-tray
-# remainders on Market Demo' delivery days only — Mon/Thu split evenly Co-op + GROCERY DEMO,
-# Tue/Fri split evenly GROCERY DEMO + Value Foods Demo; no bagel balancing Wed/Sat/Sun.
+# Bagels: the balancer absorbs the Market Demo MLP's half-tray remainders on Mon /
+# Tue / Thu / Fri only and never writes Market Demo. User rule 2027-01-01: Mon/Thu GROCERY DEMO only; Tue/Fri an even three-way split over Pantry Demo, GROCERY DEMO
+# and Value Foods Demo, and when it is not even the odd pieces go to Pantry Demo first, then
+# GROCERY DEMO, Value Foods Demo last. No bagel balancing Wed/Sat/Sun. (2026-11-11 to 2027-01-01
+# it was Mon/Thu Pantry Demo + GROCERY DEMO, Tue/Fri GROCERY DEMO + Value Foods Demo.)
 _BAGEL_FILLERS: Dict[int, List[str]] = {
-    0: [STORE_COOP, STORE_GROCERY_DEMO],
-    1: [STORE_GROCERY_DEMO, STORE_VALUE_FOODS_DEMO],
+    0: [STORE_GROCERY_DEMO],
+    1: [STORE_PANTRY_DEMO, STORE_GROCERY_DEMO, STORE_VALUE_FOODS_DEMO],
     2: [],
-    3: [STORE_COOP, STORE_GROCERY_DEMO],
-    4: [STORE_GROCERY_DEMO, STORE_VALUE_FOODS_DEMO],
+    3: [STORE_GROCERY_DEMO],
+    4: [STORE_PANTRY_DEMO, STORE_GROCERY_DEMO, STORE_VALUE_FOODS_DEMO],
     5: [],
     6: [],
 }
@@ -140,12 +150,12 @@ def filler_stores_for(sku: Optional[str] = None) -> tuple:
 
 # Python weekday(): Mon=0 ... Sun=6. List order == odd-piece priority.
 FILLER_PRIORITY_BY_WEEKDAY: Dict[int, List[str]] = {
-    0: [STORE_COOP, STORE_GROCERY_DEMO],      # Monday
-    1: [STORE_MARKET_DEMO, STORE_GROCERY_DEMO],    # Tuesday
+    0: [STORE_MARKET_DEMO, STORE_GROCERY_DEMO],    # Monday
+    1: [STORE_GROCERY_DEMO, STORE_PANTRY_DEMO],      # Tuesday
     2: [],                           # Wednesday — no route deliveries
-    3: [STORE_COOP, STORE_GROCERY_DEMO],      # Thursday
-    4: [STORE_MARKET_DEMO, STORE_GROCERY_DEMO],    # Friday
-    5: [STORE_COOP],                 # Saturday
+    3: [STORE_MARKET_DEMO, STORE_GROCERY_DEMO],    # Thursday
+    4: [STORE_GROCERY_DEMO, STORE_PANTRY_DEMO],      # Friday
+    5: [STORE_PANTRY_DEMO],                 # Saturday
     6: [],                           # Sunday — no route deliveries
 }
 
@@ -286,7 +296,8 @@ def allocate_removal(excess: int, primary: List[str], secondary: List[str],
 def plan_balance(rows: List[ColumnRow], target: date,
                  tray_factor: int = TRAY_FACTOR_DEFAULT,
                  total_fo_override: Optional[int] = None,
-                 sku: Optional[str] = None) -> BalancePlan:
+                 sku: Optional[str] = None,
+                 pinned_stores: Optional[Iterable[str]] = None) -> BalancePlan:
     """
     Build the write plan for one column.
 
@@ -298,8 +309,12 @@ def plan_balance(rows: List[ColumnRow], target: date,
           the summed rows are only a cross-check recorded in notes.
     sku:  enables per-SKU filler exclusions (PRODUCT_FILLER_EXCLUDE) for both
           the add split and the subtract rule.
+    pinned_stores: HUB store ids whose cell in THIS column is pinned by the
+          operator. They are removed from both the add split and the subtract
+          pool; the other day-eligible stores absorb the whole shortfall.
     """
-    fillers = filler_stores_for(sku)
+    pinned = {str(s) for s in (pinned_stores or ())}
+    fillers = tuple(s for s in filler_stores_for(sku) if s not in pinned)
     summed = sum(max(r.fo, 0) for r in rows)
     if total_fo_override is not None:
         total_fo = int(total_fo_override)
@@ -320,7 +335,16 @@ def plan_balance(rows: List[ColumnRow], target: date,
         plan.notes.append(f'{total_fo} pieces already = {total_fo // tray_factor} full trays')
         return plan
 
-    priority = eligible_stores(target, sku)
+    day_stores = eligible_stores(target, sku)
+    priority = [s for s in day_stores if s not in pinned]
+    for sid in day_stores:
+        if sid in pinned:
+            plan.notes.append(f'{STORE_NAMES.get(sid, sid)} is pinned by the operator for '
+                              f'{target.isoformat()} — left untouched, balancing on the other stores')
+    if day_stores and not priority:
+        plan.status = 'no_eligible_store'
+        plan.notes.append(f'{target.strftime("%a")}: every filler store for this day is pinned — nothing written')
+        return plan
     if not priority and not eligible_stores(target):
         plan.status = 'no_delivery_day_anomaly'
         plan.notes.append(
