@@ -58,6 +58,7 @@ import {
   Truck,
   Search,
   Ban,
+  Pin,
   PackagePlus,
   CloudSun,
   Snowflake,
@@ -929,6 +930,399 @@ async function fetchFifoSolve(body: {
 }): Promise<FifoSolveResult> {
   const res = await apiRequest("POST", "/api/inventory/fifo-solve", body);
   return res.json();
+}
+
+interface PinRow {
+  date: string;
+  dow: string;
+  qty: number;
+  action: string;
+  pinned: boolean;
+  mlp_wanted: number | null;
+  shelf: number | null;
+  on_grid_now: number | null;
+  reason: string | null;
+}
+
+interface PinPreview {
+  product_id: string;
+  product_name: string;
+  order_classes: number[];
+  grid_read_at: string;
+  adjustable_dates: { date: string; dow: string; on_grid_now: number | null }[];
+  locked_dates: { date: string; on_grid_now: number | null }[];
+  stored_pins: Record<string, number>;
+  what_if: Record<string, number | null>;
+  before: PinRow[];
+  after: PinRow[];
+  changed: string[];
+  total_before: number;
+  total_after: number;
+  warnings: string[];
+  errors: string[];
+  gridFromCache?: boolean;
+  submitBlackout?: boolean;
+}
+
+interface StoredPin {
+  product_id: string;
+  store_id: string;
+  delivery_date: string;
+  quantity: number;
+  reason: string | null;
+  source: string | null;
+}
+
+interface PinClasses {
+  products: Record<string, { name: string; order_classes: number[]; tray_factor: number | null }>;
+}
+
+const pinDay = (iso: string) => {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
+  return d.toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric" });
+};
+
+// Operator order commands. A pin fixes one product's quantity for one delivery
+// date (0 = cancel); the pipeline writes it instead of the MLP's own decision
+// and re-decides the later dates around it. Flow: pick a product -> read the
+// live grid -> pick a date and an order size -> read the before/after preview
+// -> confirm. Nothing is saved or written before Confirm.
+// Every control carries a data-testid so a chat / voice agent can drive it.
+function OrderCommandsPanel({ apiToken }: { apiToken: string }) {
+  const { toast } = useToast();
+  const [productId, setProductId] = useState("");
+  const [grid, setGrid] = useState<PinPreview | null>(null);
+  const [preview, setPreview] = useState<PinPreview | null>(null);
+  const [date, setDate] = useState<string | null>(null);
+  const [choice, setChoice] = useState<number | "release" | null>(null);
+  const [reason, setReason] = useState("");
+  const [applyNow, setApplyNow] = useState(true);
+  const [busy, setBusy] = useState<"" | "grid" | "preview" | "save">("");
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const { data: classes } = useQuery<PinClasses>({ queryKey: ["/api/order-pins/classes"], staleTime: Infinity });
+  const { data: pinList } = useQuery<{ pins: StoredPin[] }>({ queryKey: ["/api/order-pins"] });
+
+  const call = async (method: string, url: string, body: unknown) => {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(apiToken ? { Authorization: `Bearer ${apiToken}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || `request failed (${res.status})`);
+    return json;
+  };
+
+  const reset = () => { setGrid(null); setPreview(null); setDate(null); setChoice(null); setProblem(null); };
+
+  const readGrid = async () => {
+    if (!productId) return;
+    reset();
+    setBusy("grid");
+    try {
+      setGrid(await call("POST", "/api/order-pins/preview", { productId, refresh: true }));
+    } catch (e: any) {
+      setProblem(e.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const runPreview = async (d: string, c: number | "release") => {
+    setDate(d); setChoice(c); setPreview(null); setProblem(null);
+    setBusy("preview");
+    try {
+      setPreview(await call("POST", "/api/order-pins/preview",
+        { productId, date: d, quantity: c === "release" ? null : c }));
+    } catch (e: any) {
+      setProblem(e.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const confirm = async () => {
+    if (!date || choice === null) return;
+    setBusy("save");
+    try {
+      const out = choice === "release"
+        ? await call("DELETE", "/api/order-pins", { productId, date, applyNow })
+        : await call("PUT", "/api/order-pins", { productId, date, quantity: choice, reason: reason.trim() || null, applyNow });
+      queryClient.invalidateQueries({ queryKey: ["/api/order-pins"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/pipeline/status"] });
+      toast({
+        title: choice === "release" ? "Pin released" : `Pinned ${pinDay(date)} to ${choice}`,
+        description: out.run?.started
+          ? "Writing it to HUB now — watch the pipeline output below."
+          : `Saved. ${out.run?.reason ?? "The next run will write it."}`,
+      });
+      reset();
+      setReason("");
+    } catch (e: any) {
+      setProblem(e.message);
+      toast({ title: "Order command failed", description: e.message, variant: "destructive" });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const releaseStored = async (pin: StoredPin) => {
+    setBusy("save");
+    try {
+      const out = await call("DELETE", "/api/order-pins",
+        { productId: pin.product_id, date: pin.delivery_date.slice(0, 10), applyNow });
+      queryClient.invalidateQueries({ queryKey: ["/api/order-pins"] });
+      toast({
+        title: "Pin released",
+        description: out.run?.started ? "The MLP is re-deciding that date on HUB now."
+          : `Released. ${out.run?.reason ?? "The next run will re-decide it."}`,
+      });
+    } catch (e: any) {
+      toast({ title: "Release failed", description: e.message, variant: "destructive" });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const productIds = classes ? Object.keys(PRODUCTS).filter((p) => classes.products[p]) : [];
+  const sizes = grid?.order_classes ?? [];
+  const firstOpen = grid?.adjustable_dates?.[0]?.date;
+  const pins = pinList?.pins ?? [];
+  const nameOf = (pid: string) => classes?.products[pid]?.name ?? PRODUCTS[pid] ?? pid;
+  const beforeByDate: Record<string, PinRow> = {};
+  (preview?.before ?? grid?.before ?? []).forEach((r) => { beforeByDate[r.date] = r; });
+  const ready = !!preview && preview.errors.length === 0 && !!date && choice !== null && busy === "";
+  const summary = preview && date && choice !== null && preview.errors.length === 0
+    ? `${choice === "release" ? "Release the pin on" : choice === 0 ? "Cancel" : `Order ${choice} for`} ${preview.product_name} (${preview.product_id}) ${pinDay(date)}. ` +
+      preview.after.map((r) => `${pinDay(r.date)}: ${beforeByDate[r.date]?.qty ?? "?"} -> ${r.qty}${r.pinned ? " (pinned)" : ""}`).join("; ") +
+      `. Total ${preview.total_before} -> ${preview.total_after} pcs.`
+    : "";
+
+  return (
+    <Card data-testid="card-order-commands">
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Pin className="h-5 w-5" />
+          Order Commands
+          {pins.length > 0 && <Badge variant="secondary" data-testid="badge-pin-count">{pins.length} pinned</Badge>}
+        </CardTitle>
+        <CardDescription>
+          Cancel a delivery or fix its quantity for one product and one date. The pipeline writes your
+          number instead of the MLP's and re-plans the later dates around it. Nothing is saved until you confirm.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={productId} onValueChange={(v) => { setProductId(v); reset(); }}>
+            <SelectTrigger className="w-[300px]" data-testid="select-pin-product">
+              <SelectValue placeholder="Choose a product" />
+            </SelectTrigger>
+            <SelectContent>
+              {productIds.map((pid) => (
+                <SelectItem key={pid} value={pid} data-testid={`option-pin-product-${pid}`}>
+                  {nameOf(pid)} ({pid})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button onClick={readGrid} disabled={!productId || busy !== ""} data-testid="button-pin-read-grid">
+            {busy === "grid" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Search className="h-4 w-4 mr-2" />}
+            {busy === "grid" ? "Reading HUB (about 40 s)…" : grid ? "Read HUB again" : "Read HUB grid"}
+          </Button>
+          {grid && (
+            <span className="text-xs text-muted-foreground" data-testid="text-pin-grid-time">
+              grid read {new Date(grid.grid_read_at).toLocaleTimeString()}
+            </span>
+          )}
+        </div>
+
+        {problem && (
+          <p className="text-sm text-destructive" data-testid="text-pin-error">{problem}</p>
+        )}
+
+        {grid && (
+          <div className="space-y-2" data-testid="section-pin-dates">
+            <Label className="text-sm">1. Pick a delivery date</Label>
+            {grid.adjustable_dates.length === 0 && (
+              <p className="text-sm text-muted-foreground" data-testid="text-pin-no-dates">
+                No date can be changed for this product right now.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {grid.adjustable_dates.map((d) => {
+                const next = beforeByDate[d.date];
+                const stored = grid.stored_pins[d.date];
+                return (
+                  <button
+                    key={d.date}
+                    type="button"
+                    disabled={busy !== ""}
+                    onClick={() => { setDate(d.date); setChoice(null); setPreview(null); setProblem(null); }}
+                    className={`rounded-lg border p-2.5 text-left text-sm transition-colors ${date === d.date ? "border-primary bg-primary/10" : "hover:bg-muted"}`}
+                    data-testid={`button-pin-date-${d.date}`}
+                  >
+                    <div className="flex items-center gap-2 font-medium">
+                      {pinDay(d.date)}
+                      {d.date === firstOpen && <Badge variant="outline" className="text-[10px]">next available</Badge>}
+                      {stored !== undefined && <Badge className="text-[10px]">pinned {stored}</Badge>}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      on HUB now: {d.on_grid_now ?? 0} · next run: {next ? next.qty : "?"}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {grid.locked_dates.length > 0 && (
+              <p className="text-xs text-muted-foreground" data-testid="text-pin-locked">
+                Already locked (cannot change): {grid.locked_dates.map((d) => `${pinDay(d.date)} — ${d.on_grid_now ?? 0} pcs`).join(", ")}
+              </p>
+            )}
+          </div>
+        )}
+
+        {grid && date && (
+          <div className="space-y-2" data-testid="section-pin-quantity">
+            <Label className="text-sm">2. Choose the order for {pinDay(date)}</Label>
+            <div className="flex flex-wrap gap-2">
+              {sizes.map((q) => (
+                <Button
+                  key={q}
+                  size="sm"
+                  variant={choice === q ? "default" : q === 0 ? "destructive" : "outline"}
+                  disabled={busy !== ""}
+                  onClick={() => runPreview(date, q)}
+                  data-testid={`button-pin-qty-${q}`}
+                >
+                  {q === 0 ? <><Ban className="h-4 w-4 mr-1" />Cancel (0)</> : `${q} pcs`}
+                </Button>
+              ))}
+              {grid.stored_pins[date] !== undefined && (
+                <Button size="sm" variant={choice === "release" ? "default" : "ghost"} disabled={busy !== ""}
+                  onClick={() => runPreview(date, "release")} data-testid="button-pin-unpin">
+                  <Undo2 className="h-4 w-4 mr-1" />Release pin (MLP decides)
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {busy === "preview" && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" /> Working out what changes…
+          </p>
+        )}
+
+        {preview && (
+          <div className="space-y-3 rounded-lg border p-3" data-testid="section-pin-preview">
+            <Label className="text-sm">3. Check what changes</Label>
+            {preview.errors.map((e, i) => (
+              <p key={i} className="text-sm text-destructive" data-testid="text-pin-preview-error">{e}</p>
+            ))}
+            {preview.errors.length === 0 && (
+              <>
+                <table className="w-full text-sm" data-testid="table-pin-preview">
+                  <thead>
+                    <tr className="text-left text-xs text-muted-foreground">
+                      <th className="py-1 pr-3 font-normal">Delivery</th>
+                      <th className="py-1 pr-3 font-normal">Without this change</th>
+                      <th className="py-1 pr-3 font-normal">With this change</th>
+                      <th className="py-1 font-normal">Shelf that morning</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.after.map((r) => {
+                      const was = beforeByDate[r.date];
+                      const changed = preview.changed.includes(r.date);
+                      return (
+                        <tr key={r.date} className={changed ? "font-medium" : ""} data-testid={`row-pin-preview-${r.date}`}>
+                          <td className="py-1 pr-3">{pinDay(r.date)}</td>
+                          <td className="py-1 pr-3">{was ? `${was.qty} pcs` : "—"}</td>
+                          <td className="py-1 pr-3">
+                            {r.qty} pcs
+                            {r.pinned && <Badge className="ml-2 text-[10px]">pinned</Badge>}
+                            {changed && !r.pinned && <Badge variant="outline" className="ml-2 text-[10px]">re-planned</Badge>}
+                          </td>
+                          <td className="py-1">{r.shelf ?? "—"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <p className="text-xs text-muted-foreground" data-testid="text-pin-summary">{summary}</p>
+                {preview.warnings.map((w, i) => (
+                  <p key={i} className="flex items-start gap-1.5 text-sm text-amber-600 dark:text-amber-400" data-testid="text-pin-warning">
+                    <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />{w}
+                  </p>
+                ))}
+                {preview.submitBlackout && (
+                  <p className="text-xs text-muted-foreground" data-testid="text-pin-blackout">
+                    HUB does not accept submits around noon, so this will be written by the next run, not right away.
+                  </p>
+                )}
+                {choice !== "release" && (
+                  <Input
+                    placeholder="Reason (optional), e.g. store closed Friday"
+                    value={reason}
+                    maxLength={200}
+                    onChange={(e) => setReason(e.target.value)}
+                    data-testid="input-pin-reason"
+                  />
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Switch checked={applyNow} onCheckedChange={setApplyNow} data-testid="switch-pin-apply-now" />
+                    <Label className="text-sm">Write it to HUB right away</Label>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button variant="ghost" onClick={() => { setPreview(null); setChoice(null); }} disabled={busy !== ""}
+                      data-testid="button-pin-back">
+                      Back
+                    </Button>
+                    <Button onClick={confirm} disabled={!ready} data-testid="button-pin-confirm">
+                      {busy === "save" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
+                      Confirm
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        <Separator />
+        <div className="space-y-2" data-testid="section-pin-active">
+          <Label className="text-sm">Active pins</Label>
+          {pins.length === 0 && (
+            <p className="text-sm text-muted-foreground" data-testid="text-pin-none">
+              None. The MLP decides every date.
+            </p>
+          )}
+          {pins.map((pin) => {
+            const day = pin.delivery_date.slice(0, 10);
+            return (
+              <div key={`${pin.product_id}-${day}`} className="flex items-center justify-between gap-2 rounded-lg border p-2.5"
+                data-testid={`row-pin-${pin.product_id}-${day}`}>
+                <div className="min-w-0 text-sm">
+                  <span className="font-medium">{pinDay(day)}</span> · {nameOf(pin.product_id)} ({pin.product_id}) ·{" "}
+                  {pin.quantity === 0 ? "cancelled" : `${pin.quantity} pcs`}
+                  {pin.reason && <span className="text-muted-foreground"> — {pin.reason}</span>}
+                </div>
+                <Button size="sm" variant="outline" disabled={busy !== ""} onClick={() => releaseStored(pin)}
+                  data-testid={`button-pin-release-${pin.product_id}-${day}`}>
+                  <Undo2 className="h-4 w-4 mr-1" />Release
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      </CardContent>
+    </Card>
+  );
 }
 
 interface KillSwitchData {
@@ -2429,6 +2823,8 @@ export default function Control() {
             )}
           </CardContent>
         </Card>
+
+        <OrderCommandsPanel apiToken={apiToken} />
 
         <MlpKillSwitchPanel />
 

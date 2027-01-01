@@ -9,9 +9,9 @@ While a pin is active no automation may change that cell:
   * the tray balancer never adds to or removes from a pinned store's cell and
     balances the route total on the remaining day-eligible filler stores
     (customers_grid_tools.balance_nearest_column -> plan_balance(pinned_stores=));
-  * the MLP runner is meant to write the pinned quantity instead of its own
-    decision and carry it forward as an arrival (NOT wired yet — this module
-    is the storage both sides read).
+  * the MLP runner writes the pinned quantity instead of its own decision and
+    credits it to the shelf, so the dates after it re-decide around it
+    (run_pipeline_autonomous.load_operator_pins -> bridge.get_multi_date_decisions(pins=)).
 
 Pins are stored under the INTERNAL store id ('70012004' = Market Demo Demoville), like
 every other table. HUB customer ids are only produced for the balancer.
@@ -117,9 +117,22 @@ def pinned_hub_stores_by_date(product_id: str, from_date=None) -> Dict[date, Set
     return out
 
 
+def allowed_quantities(product_id: str) -> Optional[List[int]]:
+    """The product's MLP order sizes (e.g. [0, 10, 20]), or None when it has no
+    MLP model. Pins are limited to these (user rule 2027-01-01: the order-size
+    guardrails live in the MLP outputs, and a pin must not step outside them)."""
+    from Application_env.ai_orchestrator.mlp_inventory_bridge import PRODUCT_CONFIGS
+    cfg = PRODUCT_CONFIGS.get(str(product_id).strip())
+    return [int(c) for c in cfg['order_classes']] if cfg else None
+
+
 def set_pin(product_id: str, delivery_date, quantity: int, store_id: str = DEFAULT_STORE_ID,
-            reason: Optional[str] = None, source: str = 'cli') -> Dict:
-    """Create or replace the pin for one (product, store, date). Returns the stored row."""
+            reason: Optional[str] = None, source: str = 'cli', enforce_classes: bool = True) -> Dict:
+    """Create or replace the pin for one (product, store, date). Returns the stored row.
+
+    With enforce_classes (default) the quantity must be one of the product's
+    MLP order sizes; 0 (cancel) is always allowed, and a product without an MLP
+    model is not checked."""
     product_id = str(product_id).strip()
     store_id = str(store_id).strip()
     day = _as_date(delivery_date)
@@ -130,6 +143,10 @@ def set_pin(product_id: str, delivery_date, quantity: int, store_id: str = DEFAU
         raise ValueError(f'unknown store {store_id!r} — pins are supported for {sorted(INTERNAL_TO_HUB_STORE)}')
     if day < date.today():
         raise ValueError(f'delivery date {day} is in the past')
+    if enforce_classes and quantity != 0:
+        allowed = allowed_quantities(product_id)
+        if allowed is not None and quantity not in allowed:
+            raise ValueError(f'{quantity} is not an order size for {product_id} (allowed: {allowed})')
     db = _get_db()
     try:
         _ensure_table(db)
@@ -175,7 +192,28 @@ def main():
     parser.add_argument('--store-id', default=DEFAULT_STORE_ID)
     parser.add_argument('--reason', default=None, help='Note stored with --set')
     parser.add_argument('--all', action='store_true', help='With --list: include released pins')
+    parser.add_argument('--source', default='cli', help='Who set the pin (stored with --set)')
+    parser.add_argument('--any-quantity', action='store_true',
+                        help='With --set: skip the MLP order-size check')
+    parser.add_argument('--json', action='store_true', help='Machine-readable output (one JSON line)')
     args = parser.parse_args()
+
+    if args.json:
+        import json
+        try:
+            if args.list:
+                out = {'pins': get_pins(include_inactive=args.all)}
+            elif args.set:
+                pid, day, qty = args.set
+                out = {'pin': set_pin(pid, day, int(qty), store_id=args.store_id, reason=args.reason,
+                                      source=args.source, enforce_classes=not args.any_quantity)}
+            else:
+                pid, day = args.release
+                out = {'released': release_pin(pid, day, store_id=args.store_id)}
+        except ValueError as e:
+            out = {'error': str(e)}
+        sys.stdout.write(json.dumps(out, default=str) + '\n')
+        return 2 if out.get('error') else 0
 
     if args.list:
         pins = get_pins(include_inactive=args.all)
@@ -191,7 +229,8 @@ def main():
     try:
         if args.set:
             pid, day, qty = args.set
-            print(set_pin(pid, day, int(qty), store_id=args.store_id, reason=args.reason))
+            print(set_pin(pid, day, int(qty), store_id=args.store_id, reason=args.reason,
+                          source=args.source, enforce_classes=not args.any_quantity))
         else:
             pid, day = args.release
             n = release_pin(pid, day, store_id=args.store_id)

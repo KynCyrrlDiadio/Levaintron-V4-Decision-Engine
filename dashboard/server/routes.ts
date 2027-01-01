@@ -10,6 +10,7 @@ import multer from "multer";
 import { execFile } from "child_process";
 import path from "path";
 import fs from "fs";
+import os from "os";
 import { db } from "./db";
 
 /** Get current date string in MST (America/Edmonton) as YYYY-MM-DD */
@@ -1692,6 +1693,212 @@ export async function registerRoutes(
       }
       console.error("Error updating MLP kill switch:", error);
       res.status(500).json({ error: "Failed to update MLP kill switch" });
+    }
+  });
+
+  // ============================================================
+  // OPERATOR ORDER PINS ("Order commands" card)
+  // ============================================================
+  // A pin fixes one product's quantity for one delivery date (0 = cancel).
+  // The MLP runner writes the pinned quantity and re-decides the later dates
+  // around it; the tray balancer leaves a pinned cell alone. All logic lives
+  // in Python (order_pins.py / order_pin_preview.py) — these routes only
+  // spawn it, so the dashboard can never drift from what the pipeline does.
+  const pinProjectRoot = path.resolve(process.cwd(), "..");
+  const pinPython = () => {
+    const venvPython = path.resolve(pinProjectRoot, "crumb", "bin", "python");
+    return fs.existsSync(venvPython) ? venvPython : "python3";
+  };
+  const runPinPython = (args: string[], timeoutMs: number) =>
+    new Promise<{ ok: boolean; stdout: string; stderr: string }>((resolve) => {
+      execFile(pinPython(), args, { cwd: pinProjectRoot, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
+        (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout || ""), stderr: String(stderr || "") }));
+    });
+  // order_pin_preview prints one "@@RESULT@@ {json}" line; order_pins --json prints one JSON line.
+  const parsePinOutput = (stdout: string): any => {
+    const lines = stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+    const marked = lines.filter((l) => l.startsWith("@@RESULT@@")).pop();
+    const raw = marked ? marked.slice("@@RESULT@@".length) : lines.pop();
+    if (!raw) throw new Error("no output from the pin tool");
+    return JSON.parse(raw);
+  };
+  const PIN_GRID_MAX_AGE_MS = 15 * 60 * 1000;
+  const pinGridCache = new Map<string, { file: string; readAt: number }>();
+  let pinClassesCache: any = null;
+  let pinGridReadBusy = false;
+  const pinSku = z.string().regex(/^\d{4,10}$/);
+  const pinDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+  // HUB's own order capture disables submit ~12:00-12:45 (Edmonton time).
+  const inSubmitBlackout = () => {
+    const [h, m] = new Date().toLocaleTimeString("en-GB", { timeZone: "America/Edmonton", hour12: false })
+      .split(":").map(Number);
+    const minutes = h * 60 + m;
+    return minutes >= 11 * 60 + 55 && minutes < 12 * 60 + 50;
+  };
+
+  // After a pin is saved or released, write it to HUB now with a one-product live run.
+  const applyPinNow = (productId: string): { started: boolean; runId?: string; reason?: string } => {
+    if (process.env.NODE_ENV !== "production") {
+      return { started: false, reason: "live runs are only started from the production dashboard" };
+    }
+    if (inSubmitBlackout()) {
+      return { started: false, reason: "HUB does not accept submits around noon — the next scheduled run will write it" };
+    }
+    if (pipelineManager.isRunning() || pinGridReadBusy) {
+      return { started: false, reason: "a pipeline run is in progress — the next run will write it" };
+    }
+    const run = pipelineManager.trigger({ mode: "live", productId });
+    return { started: true, runId: run.id };
+  };
+
+  // GET /api/order-pins — active pins from today on
+  app.get("/api/order-pins", async (_req, res) => {
+    const r = await runPinPython(["-m", "Application_env.ai_orchestrator.order_pins", "--list", "--json"], 20000);
+    try {
+      res.json(parsePinOutput(r.stdout));
+    } catch (e: any) {
+      console.error("order-pins list failed:", r.stderr.slice(-1000) || e.message);
+      res.status(500).json({ error: "Could not read order pins" });
+    }
+  });
+
+  // GET /api/order-pins/classes — every MLP product with its allowed order sizes
+  app.get("/api/order-pins/classes", async (_req, res) => {
+    if (pinClassesCache) return res.json(pinClassesCache);
+    const r = await runPinPython(["-m", "Application_env.ai_orchestrator.order_pin_preview", "--classes"], 60000);
+    try {
+      const payload = parsePinOutput(r.stdout);
+      if (payload.error) throw new Error(payload.error);
+      pinClassesCache = payload;
+      res.json(payload);
+    } catch (e: any) {
+      console.error("order-pins classes failed:", r.stderr.slice(-1000) || e.message);
+      res.status(500).json({ error: "Could not read product order sizes" });
+    }
+  });
+
+  // POST /api/order-pins/preview — { productId, date?, quantity?, refresh? }
+  // Read-only. Without a date: read the product's row from the live HUB grid
+  // (most of a minute) and show what the next run would write. With a date:
+  // show before/after for pinning that date to `quantity` (null = lift the
+  // pin), reusing the grid read from the last 15 minutes unless refresh=true.
+  app.post("/api/order-pins/preview", requirePipelineAuth, async (req: any, res: any) => {
+    try {
+      const body = z.object({
+        productId: pinSku,
+        date: pinDate.optional(),
+        quantity: z.number().int().min(0).max(999).nullable().optional(),
+        refresh: z.boolean().optional(),
+      }).parse(req.body);
+
+      const args = ["-m", "Application_env.ai_orchestrator.order_pin_preview", "--product", body.productId];
+      const cached = pinGridCache.get(body.productId);
+      const fresh = cached && Date.now() - cached.readAt < PIN_GRID_MAX_AGE_MS && fs.existsSync(cached.file);
+      let gridFile: string | null = null;
+      if (fresh && !body.refresh) {
+        args.push("--grid-file", cached!.file);
+      } else {
+        if (pipelineManager.isRunning() || pinGridReadBusy) {
+          return res.status(409).json({ error: "A pipeline run or grid read is in progress — try again in a minute" });
+        }
+        gridFile = path.join(os.tmpdir(), `levaintron_pin_grid_${body.productId}.json`);
+        args.push("--save-grid", gridFile);
+      }
+      if (body.date) {
+        args.push("--what-if", JSON.stringify({ [body.date]: body.quantity === undefined ? 0 : body.quantity }));
+      }
+
+      if (gridFile) pinGridReadBusy = true;
+      let r;
+      try {
+        r = await runPinPython(args, gridFile ? 240000 : 60000);
+      } finally {
+        if (gridFile) pinGridReadBusy = false;
+      }
+      let payload: any;
+      try {
+        payload = parsePinOutput(r.stdout);
+      } catch (e: any) {
+        console.error("order-pins preview failed:", r.stderr.slice(-2000) || e.message);
+        return res.status(500).json({ error: "Preview failed", detail: r.stderr.slice(-600) });
+      }
+      if (payload.error) return res.status(502).json({ error: payload.error });
+      if (gridFile) pinGridCache.set(body.productId, { file: gridFile, readAt: Date.now() });
+      res.json({ ...payload, gridFromCache: !gridFile, submitBlackout: inSubmitBlackout() });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) return res.status(400).json({ error: "Invalid preview request" });
+      console.error("Error in order-pins preview:", error);
+      res.status(500).json({ error: error.message || "Preview failed" });
+    }
+  });
+
+  // PUT /api/order-pins — { productId, date, quantity, reason?, applyNow? } saves a pin.
+  // Python enforces the product's MLP order sizes. applyNow (default true)
+  // starts a one-product live run so HUB is updated straight away.
+  app.put("/api/order-pins", requirePipelineAuth, async (req: any, res: any) => {
+    try {
+      const body = z.object({
+        productId: pinSku,
+        date: pinDate,
+        quantity: z.number().int().min(0).max(999),
+        reason: z.string().max(200).nullish(),
+        applyNow: z.boolean().optional(),
+      }).parse(req.body);
+      const args = ["-m", "Application_env.ai_orchestrator.order_pins", "--json", "--source", "dashboard",
+        "--set", body.productId, body.date, String(body.quantity)];
+      if (body.reason && body.reason.trim()) args.push("--reason", body.reason.trim());
+      const r = await runPinPython(args, 60000);
+      let payload: any;
+      try {
+        payload = parsePinOutput(r.stdout);
+      } catch (e: any) {
+        console.error("order-pins set failed:", r.stderr.slice(-1000) || e.message);
+        return res.status(500).json({ error: "Could not save the pin" });
+      }
+      if (payload.error) return res.status(400).json({ error: payload.error });
+      const run = body.applyNow === false ? { started: false, reason: "saved only — the next run will write it" }
+        : applyPinNow(body.productId);
+      await storage.createLog({
+        level: "info",
+        message: `Order pin set: ${body.productId} ${body.date} = ${body.quantity}` + (run.started ? " (live run started)" : ""),
+        metadata: { pin: payload.pin, run },
+      });
+      res.json({ success: true, pin: payload.pin, run });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) return res.status(400).json({ error: "Invalid pin" });
+      console.error("Error saving order pin:", error);
+      res.status(500).json({ error: error.message || "Could not save the pin" });
+    }
+  });
+
+  // DELETE /api/order-pins — { productId, date, applyNow? } releases a pin; the MLP takes the cell back.
+  app.delete("/api/order-pins", requirePipelineAuth, async (req: any, res: any) => {
+    try {
+      const body = z.object({ productId: pinSku, date: pinDate, applyNow: z.boolean().optional() }).parse(req.body);
+      const r = await runPinPython(["-m", "Application_env.ai_orchestrator.order_pins", "--json",
+        "--release", body.productId, body.date], 20000);
+      let payload: any;
+      try {
+        payload = parsePinOutput(r.stdout);
+      } catch (e: any) {
+        console.error("order-pins release failed:", r.stderr.slice(-1000) || e.message);
+        return res.status(500).json({ error: "Could not release the pin" });
+      }
+      if (payload.error) return res.status(400).json({ error: payload.error });
+      const run = !payload.released ? { started: false, reason: "no active pin for that date" }
+        : body.applyNow === false ? { started: false, reason: "released only — the next run will re-decide it" }
+        : applyPinNow(body.productId);
+      await storage.createLog({
+        level: "info",
+        message: `Order pin released: ${body.productId} ${body.date}` + (run.started ? " (live run started)" : ""),
+        metadata: { released: payload.released, run },
+      });
+      res.json({ success: true, released: payload.released, run });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) return res.status(400).json({ error: "Invalid release request" });
+      console.error("Error releasing order pin:", error);
+      res.status(500).json({ error: error.message || "Could not release the pin" });
     }
   });
 

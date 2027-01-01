@@ -16,6 +16,17 @@ Environment:
     PIPELINE_PRODUCT=500101      (default: 500101)
 """
 
+try:
+    import importlib as _sig_il
+    for _sig_mod in ("test_env.load_pipeline", "Application_env.ai_orchestrator.test_env.load_pipeline"):
+        try:
+            _sig_il.import_module(_sig_mod).mark("run_pipeline_autonomous")
+            break
+        except Exception:
+            continue
+except Exception:
+    pass
+
 import sys
 import os
 import json
@@ -108,17 +119,6 @@ logging.basicConfig(
 logger = logging.getLogger('levaintron-pipeline')
 
 token_parser = ReturnsInvoiceParser(store_id=STORE_ID, enforce_return_days=False)
-
-try:
-    import importlib as _sig_il
-    for _sig_mod in ("test_env.load_pipeline", "Application_env.ai_orchestrator.test_env.load_pipeline"):
-        try:
-            _sig_il.import_module(_sig_mod).mark("run_pipeline_autonomous")
-            break
-        except Exception:
-            continue
-except Exception:
-    pass
 
 
 def run_pre_pipeline_maintenance(product_id):
@@ -285,9 +285,75 @@ def _ensure_week(scraper, week):
         time.sleep(2)
 
 
+SUBMIT_MAX_ATTEMPTS = 3
+SUBMIT_COUNTER_WAIT_S = 10   # seconds to wait for the pending counter to clear after a submit
+
+
+def _open_dialog_texts(scraper):
+    """Visible text of every open HUB dialog (trimmed) — for the log."""
+    from selenium.webdriver.common.by import By
+    texts = []
+    try:
+        for el in scraper.driver.find_elements(By.CSS_SELECTOR, 'mat-dialog-container'):
+            if el.is_displayed():
+                texts.append(' '.join((el.text or '').split())[:300])
+    except Exception:
+        pass
+    return texts
+
+
+def _clear_overlays(scraper, timeout=20, label='overlay'):
+    """Wait until nothing covers the grid: the loading curtain (div.loading) or
+    a dialog backdrop. A dialog left open with nothing loading is logged with
+    its text and closed with Escape. Returns True once the grid is clickable.
+
+    2027-01-01: a dialog left over after a submit made every repair write fail
+    with 'element click intercepted', so the repair round never really ran."""
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.common.keys import Keys
+    from selenium.webdriver.common.action_chains import ActionChains
+
+    end = time.time() + timeout
+    reported = False
+    last = ''
+    while time.time() < end:
+        blocking = []
+        try:
+            if any(el.is_displayed() for el in scraper.driver.find_elements(By.CSS_SELECTOR, 'div.loading')):
+                blocking.append('loading')
+            if any(el.is_displayed() for el in
+                   scraper.driver.find_elements(By.CSS_SELECTOR, '.cdk-overlay-backdrop-showing')):
+                blocking.append('dialog')
+        except Exception:
+            pass
+        if not blocking:
+            if last:
+                logger.info(f"[{label}] {last} cleared — grid is free")
+            return True
+        if blocking == ['dialog']:
+            if not reported:
+                for text in _open_dialog_texts(scraper) or ['(no readable text)']:
+                    logger.warning(f"[{label}] dialog still open over the grid: {text}")
+                reported = True
+            try:
+                ActionChains(scraper.driver).send_keys(Keys.ESCAPE).perform()
+            except Exception:
+                pass
+        last = '+'.join(blocking)
+        time.sleep(0.5)
+    logger.error(f"[{label}] grid still covered by {last} after {timeout}s")
+    return False
+
+
 def _submit_and_confirm(scraper, write_weeks):
     """Click the green submit button and confirm the two-step popup.
-    Returns {'ok': bool, 'error': str|None}."""
+    Returns {'ok': bool, 'error': str|None}.
+
+    HUB sometimes drops the click on the final dialog and leaves the changes
+    pending. After each attempt the pending-changes counter is read; while it
+    still shows a number the dialog is closed and the submit is repeated (up to
+    SUBMIT_MAX_ATTEMPTS). Whatever happens, the grid is left with no dialog
+    over it so verification and repair can click cells."""
     if write_weeks:
         submit_week = max(write_weeks)
         current_week, _ = scraper.get_current_week_number()
@@ -303,28 +369,53 @@ def _submit_and_confirm(scraper, write_weeks):
     scraper.search_product('')
     time.sleep(2)
 
-    submit_result = scraper.click_green_submit_button()
+    outcome = {'ok': False, 'error': 'submit was not attempted'}
+    for attempt in range(1, SUBMIT_MAX_ATTEMPTS + 1):
+        submit_result = scraper.click_green_submit_button()
 
-    if not submit_result.get('success') or not submit_result.get('popup_appeared'):
-        err = submit_result.get('error', submit_result.get('message'))
-        logger.error(f"Submit button issue: {err}")
-        return {'ok': False, 'error': err}
+        if not submit_result.get('success') or not submit_result.get('popup_appeared'):
+            err = submit_result.get('error', submit_result.get('message'))
+            if attempt > 1 and not (scraper.read_submit_counter() or {}).get('count'):
+                logger.info(f"Submit attempt {attempt}: nothing left pending — the earlier attempt went through")
+                outcome = {'ok': True, 'error': None}
+            else:
+                logger.error(f"Submit button issue: {err}")
+                outcome = {'ok': False, 'error': err}
+            break
 
-    orders = submit_result.get('orders', [])
-    logger.info(f"Popup shows {len(orders)} changed orders across all products")
+        orders = submit_result.get('orders', [])
+        logger.info(f"Popup shows {len(orders)} changed orders across all products")
 
-    logger.info("Auto-confirming submission (two-step)...")
-    confirm_result = scraper.confirm_popup_submit()
+        logger.info("Auto-confirming submission (two-step)...")
+        confirm_result = scraper.confirm_popup_submit()
+        if confirm_result.get('second_dialog'):
+            logger.info("Bread Store Demo confirmation dialog handled")
+        time.sleep(3)
 
-    if not confirm_result.get('success'):
-        logger.error(f"Confirm failed: {confirm_result.get('error')}")
-        return {'ok': False, 'error': confirm_result.get('error')}
+        # Give HUB a few seconds to process the submit before calling it dropped.
+        pending = None
+        for _ in range(SUBMIT_COUNTER_WAIT_S):
+            pending = (scraper.read_submit_counter() or {}).get('count')
+            if not pending:
+                break
+            time.sleep(1)
+        if confirm_result.get('success') and not pending:
+            logger.info(f"Submit confirmed: {confirm_result.get('message')}")
+            outcome = {'ok': True, 'error': None}
+            break
 
-    if confirm_result.get('second_dialog'):
-        logger.info("Bread Store Demo confirmation dialog handled")
-    logger.info(f"Submit confirmed: {confirm_result.get('message')}")
-    time.sleep(3)
-    return {'ok': True, 'error': None}
+        why = (f"{pending} change(s) still pending after the final Submit" if pending
+               else f"confirm failed: {confirm_result.get('error')}")
+        outcome = {'ok': False, 'error': why}
+        if attempt < SUBMIT_MAX_ATTEMPTS:
+            logger.warning(f"Submit attempt {attempt}/{SUBMIT_MAX_ATTEMPTS} did not go through ({why}) — "
+                           f"closing the dialog and retrying")
+            _clear_overlays(scraper, label=f'submit retry {attempt}')
+        else:
+            logger.error(f"Submit did not go through after {SUBMIT_MAX_ATTEMPTS} attempts ({why})")
+
+    _clear_overlays(scraper, label='post-submit')
+    return outcome
 
 
 def _adjustable_entry(pipeline_data, target_date):
@@ -400,10 +491,12 @@ def _repair_unverified(scraper, unverified, results, round_no):
 
     rewritten = 0
     repair_weeks = set()
+    _clear_overlays(scraper, label='pre-repair')
     for pid, bad in unverified.items():
         week = (results.get(pid) or {}).get('write_week')
         _ensure_week(scraper, week)
         scraper._wait_for_page_ready(timeout=15)
+        _clear_overlays(scraper, label=f'repair {pid}')
         if not scraper.search_product(pid):
             logger.error(f"  {pid}: product filter failed — cannot repair this round")
             continue
