@@ -1,0 +1,58 @@
+# Example ~/.hermes/config.yaml for the ordering assistant (Hermes Agent).
+# Keys follow the Hermes docs as read on 2027-01-01 (hermesagent.com/docs).
+# Two things were NOT shown in the docs and must be checked on the real install:
+#   1. how toolsets are switched off for the Discord platform only
+#      (`hermes tools` writes that setting; run it and switch everything off
+#      except the levaintron_orders tools);
+#   2. that the approval rule below matches the MCP tool name
+#      (tools from an MCP server are named mcp_<server>_<tool>).
+
+model:
+  provider: "your-provider"
+  default: "your-model-name"     # MODEL_API_KEY goes in ~/.hermes/.env
+
+agent:
+  # The assistant needs none of Hermes's own tools.
+  disabled_toolsets:
+    - terminal
+    - file
+    - web
+    - browser
+    - code_execution
+    - cronjob
+    - delegation
+    - skills
+    - memory
+
+mcp_servers:
+  levaintron_orders:
+    command: "/home/hermes/levaintron-bridge/venv/bin/python"
+    args: ["/home/hermes/levaintron-bridge/order_commands_mcp.py"]
+    env:
+      LEVAINTRON_DASHBOARD_URL: "http://127.0.0.1:5000"
+      LEVAINTRON_API_TOKEN: "PASTE_THE_DASHBOARD_PIPELINE_TOKEN_HERE"
+    tools:
+      include:
+        - list_products
+        - read_grid
+        - preview_change
+        - confirm_change
+        - list_pins
+        - pipeline_status
+      prompts: false
+      resources: false
+
+approvals:
+  mode: manual
+  tools:
+    # Saving a change always asks the operator (a button in Discord).
+    mcp_levaintron_orders_confirm_change: ask
+
+stt:
+  enabled: true
+  provider: local                  # voice messages are transcribed on this machine
+
+# ~/.hermes/.env (not this file) holds the secrets:
+#   MODEL_API_KEY=...
+#   DISCORD_BOT_TOKEN=...
+#   DISCORD_ALLOWED_USERS=<your Discord user id>

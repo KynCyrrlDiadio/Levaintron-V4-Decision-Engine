@@ -999,6 +999,9 @@ function OrderCommandsPanel({ apiToken }: { apiToken: string }) {
   const [applyNow, setApplyNow] = useState(true);
   const [busy, setBusy] = useState<"" | "grid" | "preview" | "save">("");
   const [problem, setProblem] = useState<string | null>(null);
+  // Outcome of the last confirm / release, kept on the card (a toast disappears;
+  // an agent driving the page needs something it can read back).
+  const [lastResult, setLastResult] = useState<string | null>(null);
 
   const { data: classes } = useQuery<PinClasses>({ queryKey: ["/api/order-pins/classes"], staleTime: Infinity });
   const { data: pinList } = useQuery<{ pins: StoredPin[] }>({ queryKey: ["/api/order-pins"] });
@@ -1054,16 +1057,19 @@ function OrderCommandsPanel({ apiToken }: { apiToken: string }) {
         : await call("PUT", "/api/order-pins", { productId, date, quantity: choice, reason: reason.trim() || null, applyNow });
       queryClient.invalidateQueries({ queryKey: ["/api/order-pins"] });
       queryClient.invalidateQueries({ queryKey: ["/api/pipeline/status"] });
-      toast({
-        title: choice === "release" ? "Pin released" : `Pinned ${pinDay(date)} to ${choice}`,
-        description: out.run?.started
-          ? "Writing it to HUB now — watch the pipeline output below."
-          : `Saved. ${out.run?.reason ?? "The next run will write it."}`,
-      });
+      const title = choice === "release"
+        ? `Pin released for ${productId} on ${pinDay(date)}`
+        : `Pinned ${productId} on ${pinDay(date)} to ${choice}`;
+      const detail = out.run?.started
+        ? "Writing it to HUB now — watch the pipeline output below."
+        : `Saved. ${out.run?.reason ?? "The next run will write it."}`;
+      toast({ title, description: detail });
       reset();
+      setLastResult(`${title}. ${detail}`);
       setReason("");
     } catch (e: any) {
       setProblem(e.message);
+      setLastResult(`Order command failed: ${e.message}`);
       toast({ title: "Order command failed", description: e.message, variant: "destructive" });
     } finally {
       setBusy("");
@@ -1076,12 +1082,12 @@ function OrderCommandsPanel({ apiToken }: { apiToken: string }) {
       const out = await call("DELETE", "/api/order-pins",
         { productId: pin.product_id, date: pin.delivery_date.slice(0, 10), applyNow });
       queryClient.invalidateQueries({ queryKey: ["/api/order-pins"] });
-      toast({
-        title: "Pin released",
-        description: out.run?.started ? "The MLP is re-deciding that date on HUB now."
-          : `Released. ${out.run?.reason ?? "The next run will re-decide it."}`,
-      });
+      const detail = out.run?.started ? "The MLP is re-deciding that date on HUB now."
+        : `Released. ${out.run?.reason ?? "The next run will re-decide it."}`;
+      toast({ title: "Pin released", description: detail });
+      setLastResult(`Pin released for ${pin.product_id} on ${pinDay(pin.delivery_date.slice(0, 10))}. ${detail}`);
     } catch (e: any) {
+      setLastResult(`Release failed: ${e.message}`);
       toast({ title: "Release failed", description: e.message, variant: "destructive" });
     } finally {
       setBusy("");
@@ -1297,6 +1303,9 @@ function OrderCommandsPanel({ apiToken }: { apiToken: string }) {
         <Separator />
         <div className="space-y-2" data-testid="section-pin-active">
           <Label className="text-sm">Active pins</Label>
+          {lastResult && (
+            <p className="text-xs text-muted-foreground" data-testid="text-pin-result">Last action: {lastResult}</p>
+          )}
           {pins.length === 0 && (
             <p className="text-sm text-muted-foreground" data-testid="text-pin-none">
               None. The MLP decides every date.
