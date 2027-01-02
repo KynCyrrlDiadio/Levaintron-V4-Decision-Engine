@@ -34,11 +34,12 @@ class FakeDriver:
 
 class FakeScraper:
     """counters = pending-counter value shown after each submit attempt."""
-    def __init__(self, counters, popup=(True, True, True), confirm_ok=True, dialogs=0):
+    def __init__(self, counters, popup=(True, True, True), confirm_ok=True, dialogs=0, orders=(1, 2)):
         self.driver = FakeDriver(dialogs)
         self.counters = list(counters)
         self.popup = list(popup)
         self.confirm_ok = confirm_ok
+        self.orders = list(orders)
         self.clicks = self.confirms = self.reads = 0
 
     def get_current_week_number(self):
@@ -50,7 +51,7 @@ class FakeScraper:
     def click_green_submit_button(self):
         self.clicks += 1
         shown = self.popup[self.clicks - 1]
-        return {'success': True, 'popup_appeared': shown, 'orders': [1, 2] if shown else [],
+        return {'success': True, 'popup_appeared': shown, 'orders': self.orders if shown else [],
                 'message': 'No pending changes' if not shown else ''}
 
     def confirm_popup_submit(self):
@@ -107,6 +108,22 @@ class SubmitRetryTests(unittest.TestCase):
         with escape_closes(s):
             runner._submit_and_confirm(s, {53})
         self.assertGreaterEqual(s.reads, runner.SUBMIT_COUNTER_WAIT_S)   # attempt 1 waited the full window
+
+    def test_zero_changed_orders_and_nothing_pending_is_not_a_failure(self):
+        s = FakeScraper(counters=[None], orders=(), dialogs=1)     # popup opens but lists nothing
+        with escape_closes(s):
+            out = runner._submit_and_confirm(s, {53})
+        self.assertTrue(out['ok'])
+        self.assertTrue(out.get('nothing_to_submit'))
+        self.assertEqual((s.clicks, s.confirms), (1, 0))           # no confirm, no retry
+        self.assertEqual(s.driver.dialogs, 0)                       # the empty popup was closed
+
+    def test_zero_parsed_orders_but_changes_pending_still_confirms(self):
+        s = FakeScraper(counters=[3, None], orders=())              # popup rows not parsed, counter says 3
+        s.counters = [3, 3]                                         # still pending during attempt 1's first read
+        with escape_closes(s):
+            runner._submit_and_confirm(s, {53})
+        self.assertGreaterEqual(s.confirms, 1)
 
     def test_gives_up_after_three_attempts(self):
         s = FakeScraper(counters=[2, 2, 2])

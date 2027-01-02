@@ -159,7 +159,7 @@ class Card:
         return 'Reading HUB' in (self._text('button-pin-read-grid') or '')
 
     # ── card operations ──────────────────────────────────────────────────
-    def list_products(self):
+    def list_products(self, search=''):
         self._ready()
         self._click(self._all('select-pin-product')[0])
         WebDriverWait(self.driver, 15).until(EC.presence_of_element_located(_tp('option-pin-product-')))
@@ -170,7 +170,10 @@ class Card:
             out.append({'product_id': pid, 'name': re.sub(r'\s*\(\d+\)\s*$', '', name)})
         self.driver.switch_to.active_element.send_keys(Keys.ESCAPE)
         time.sleep(0.3)
-        return {'products': out}
+        words = str(search or '').lower().split()
+        if words:
+            out = [p for p in out if all(w in f"{p['name']} {p['product_id']}".lower() for w in words)]
+        return {'products': out, 'matched': len(out), 'search': str(search or '')}
 
     def read_grid(self, product_id):
         if not _SKU.match(str(product_id)):
@@ -259,8 +262,10 @@ class Card:
             'warnings': self._texts('text-pin-warning'),
             'note': self._text('text-pin-blackout'),
             'saved': False,
-            'next_step': 'Nothing is saved yet. Read the summary and warnings to the operator, and call '
-                         'confirm_change with the same product, date and quantity only after they agree.',
+            'next_step': 'Nothing is saved yet. Read the summary and warnings to the operator, say whether it '
+                         'will be written to the ordering grid right away or only saved for the next run, '
+                         'and call confirm_change with the same product, date and quantity (and the matching '
+                         'write_to_hub_now) only after they agree.',
         }
 
     def confirm(self, product_id, date, quantity, reason, write_to_hub_now):
@@ -325,7 +330,7 @@ class Card:
                          'shown': re.sub(r'\s*Release$', '', text)})
         return pins
 
-    def list_pins(self):
+    def list_pins(self, product_id=''):
         self._ready()
         self.driver.refresh()
         WebDriverWait(self.driver, 40).until(EC.presence_of_element_located(_t('card-order-commands')))
@@ -333,10 +338,21 @@ class Card:
         self.pending = None
         self._wait_any(['text-pin-none', 'badge-pin-count'], 20)
         time.sleep(0.5)
-        return {'active_pins': self._pins(), 'last_action': self._text('text-pin-result')}
+        pins = self._pins()
+        wanted = str(product_id or '').strip()
+        if wanted:
+            pins = [p for p in pins if p['product_id'] == wanted]
+        return {'active_pins': pins, 'product_filter': wanted or None}
 
-    def status(self):
+    def status(self, wait_seconds=0):
         self._ready()
+        try:
+            wait = max(0, min(int(wait_seconds or 0), 180))
+        except (TypeError, ValueError):
+            wait = 0
+        end = time.time() + wait
+        while time.time() < end and (self._text('text-status') or '').strip().lower() != 'idle':
+            time.sleep(2)
         return {'pipeline_status': self._text('text-status'),
                 'meaning': 'Idle = nothing running. Running = the pipeline is writing to HUB; wait before '
                            'reading the grid or confirming anything.'}
@@ -358,9 +374,11 @@ def _run(fn, *args):
 
 
 # ── tool definitions ─────────────────────────────────────────────────────
-def list_products() -> dict:
-    """List the bread products that can be ordered or cancelled, with their product codes."""
-    return _run(CARD.list_products)
+def list_products(search: str = '') -> dict:
+    """List the bread products that can be ordered or cancelled, with their product codes.
+    `search` is optional: words from the product name (for example "bagels everything") or a
+    product code narrow the list. Leave it empty to get every product."""
+    return _run(CARD.list_products, search)
 
 
 def read_grid(product_id: str) -> dict:
@@ -379,23 +397,30 @@ def preview_change(product_id: str, date: str, quantity: str) -> dict:
     return _run(CARD.preview, product_id, date, quantity)
 
 
-def confirm_change(product_id: str, date: str, quantity: str, reason: str = '',
-                   write_to_hub_now: bool = True) -> dict:
+def confirm_change(product_id: str, date: str, quantity: str, write_to_hub_now: bool,
+                   reason: str = '') -> dict:
     """Save the change that preview_change just showed, with exactly the same product, date and
-    quantity. Call this ONLY after the operator has explicitly agreed to that preview. With
-    write_to_hub_now the order is written to the ordering grid straight away; otherwise the next
-    scheduled run writes it. `reason` is an optional short note from the operator."""
+    quantity. Call this ONLY after the operator has explicitly agreed to that preview.
+    `write_to_hub_now` is required and must reflect what the operator asked for: true writes the
+    order to the ordering grid straight away (a live run of about a minute); false only saves it,
+    and the next scheduled run writes it. If the operator said "save only", "don't write now" or
+    similar, it MUST be false. `reason` is an optional short note from the operator."""
     return _run(CARD.confirm, product_id, date, quantity, reason, write_to_hub_now)
 
 
-def list_pins() -> dict:
-    """List the order pins that are active now (dates whose quantity an operator has fixed)."""
-    return _run(CARD.list_pins)
+def list_pins(product_id: str = '') -> dict:
+    """List the order pins that are active now (dates whose quantity an operator has fixed).
+    `product_id` is optional: give a product code to see only that product's pins, or leave it
+    empty for all of them. Needs no grid read."""
+    return _run(CARD.list_pins, product_id)
 
 
-def pipeline_status() -> dict:
-    """Say whether the ordering pipeline is idle or currently writing to the ordering grid."""
-    return _run(CARD.status)
+def pipeline_status(wait_seconds: int = 0) -> dict:
+    """Say whether the ordering pipeline is idle or currently writing to the ordering grid. This is
+    about the whole system, not one product. `wait_seconds` is optional (0 to 180): wait up to that
+    long for a running write to finish before answering - use about 90 after a confirmed change
+    that is being written now, so you can tell the operator when it is done."""
+    return _run(CARD.status, wait_seconds)
 
 
 TOOLS = [list_products, read_grid, preview_change, confirm_change, list_pins, pipeline_status]

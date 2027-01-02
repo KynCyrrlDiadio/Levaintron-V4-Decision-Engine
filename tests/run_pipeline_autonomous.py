@@ -386,6 +386,15 @@ def _submit_and_confirm(scraper, write_weeks):
         orders = submit_result.get('orders', [])
         logger.info(f"Popup shows {len(orders)} changed orders across all products")
 
+        # Every cell already held the value that was written (e.g. a pin equal to
+        # what is on the grid): HUB lists no changed orders and has nothing
+        # pending, so there is nothing to confirm. Not a failure, and not worth
+        # retrying (2027-01-01: three pointless attempts + a false ERROR).
+        if not orders and not (scraper.read_submit_counter() or {}).get('count'):
+            logger.info("Nothing to submit — the grid already holds every value that was written")
+            outcome = {'ok': True, 'error': None, 'nothing_to_submit': True}
+            break
+
         logger.info("Auto-confirming submission (two-step)...")
         confirm_result = scraper.confirm_popup_submit()
         if confirm_result.get('second_dialog'):
